@@ -25,7 +25,7 @@ public abstract class ExcaliburWorldLight extends RenderType {
                 RenderSystem.disableBlend();
                 RenderSystem.defaultBlendFunc();
             });
-    private static ShaderInstance shader;
+    private static ShaderInstance shader, rippleShader;
 
     private ExcaliburWorldLight(String name, VertexFormat format, VertexFormat.Mode mode, int size,
                                 boolean crumbling, boolean sort, Runnable begin, Runnable end) {
@@ -33,13 +33,21 @@ public abstract class ExcaliburWorldLight extends RenderType {
     }
 
     static RenderType material(ResourceLocation atlas) {
+        return material(atlas, "excalibur_world_light", () -> shader);
+    }
+
+    static RenderType ripples(ResourceLocation atlas) {
+        return material(atlas, "excalibur_ground_ripples", () -> rippleShader);
+    }
+
+    private static RenderType material(ResourceLocation atlas, String name, java.util.function.Supplier<ShaderInstance> program) {
         // AFTER_PARTICLES runs inside the Fabulous particles target. Add directly to the lit scene,
         // then restore the enclosing target before Forge resumes the particles pass.
         var scene = new OutputStateShard("excalibur_scene", PARTICLES_TARGET::clearRenderState,
                 PARTICLES_TARGET::setupRenderState);
-        return create("excalibur_world_light", DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS,
+        return create(name, DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS,
                 32768, false, false, CompositeState.builder()
-                        .setShaderState(new ShaderStateShard(() -> shader))
+                        .setShaderState(new ShaderStateShard(program))
                         .setTextureState(new TextureStateShard(atlas, true, false))
                         .setTransparencyState(WORLD_LIGHT_BLEND)
                         .setDepthTestState(LEQUAL_DEPTH_TEST).setWriteMaskState(COLOR_WRITE)
@@ -50,5 +58,8 @@ public abstract class ExcaliburWorldLight extends RenderType {
     public static void registerShader(RegisterShadersEvent event) throws IOException {
         event.registerShader(new ShaderInstance(event.getResourceProvider(), PROGRAM, DefaultVertexFormat.NEW_ENTITY),
                 loaded -> shader = loaded);
+        var rippleId = new ResourceLocation(StarcrownDoll.ID, "excalibur_ground_ripples");
+        event.registerShader(new ShaderInstance(event.getResourceProvider(), rippleId, DefaultVertexFormat.NEW_ENTITY),
+                loaded -> rippleShader = loaded);
     }
 }

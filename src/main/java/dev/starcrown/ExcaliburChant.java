@@ -202,6 +202,9 @@ public final class ExcaliburChant {
                     if (mc.player.isUsingItem() && mc.player.getUsedItemHand() == sync.hand) mc.player.stopUsingItem();
                 }
             }
+            if (mc.player != null && sync.owner.equals(mc.player.getUUID())) {
+                ExcaliburReleaseCamera.chant(mc.player, sync.hand, sync.start, sync.active, sync.completed);
+            }
             ExcaliburChantAudio.sync(sync.owner, sync.dimension, sync.start, sync.active, sync.completed);
         }
 

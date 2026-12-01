@@ -23,7 +23,7 @@ public final class DivineHistory extends SavedData {
  private static boolean natural(BlockState s){return s.is(BlockTags.BASE_STONE_OVERWORLD)||s.is(BlockTags.BASE_STONE_NETHER)||s.is(BlockTags.DIRT)||s.is(BlockTags.SAND)||s.is(BlockTags.LOGS)||s.is(BlockTags.LEAVES)||s.is(BlockTags.FLOWERS)||s.is(Blocks.GRASS)||s.is(Blocks.TALL_GRASS)||s.is(Blocks.SNOW)||s.is(Blocks.SNOW_BLOCK)||s.is(Blocks.GRAVEL)||s.is(Blocks.WATER)||s.is(Blocks.LAVA);}
  private static final net.minecraft.tags.TagKey<Block> CALM_NATURAL=net.minecraft.tags.TagKey.create(net.minecraft.core.registries.Registries.BLOCK,new net.minecraft.resources.ResourceLocation(StarcrownDoll.ID,"calm_natural_blocks"));
  @SubscribeEvent(priority=EventPriority.LOWEST) public static void placed(BlockEvent.EntityPlaceEvent event){
-  if(!(event.getEntity() instanceof ServerPlayer)||!(event.getLevel() instanceof ServerLevel level))return;
+  if(event instanceof ExcaliburImpactHeat.LiningPlace||!(event.getEntity() instanceof ServerPlayer)||!(event.getLevel() instanceof ServerLevel level))return;
   var journal=get(level);
   if(event instanceof BlockEvent.EntityMultiPlaceEvent multi){
    for(var snapshot:multi.getReplacedBlockSnapshots())if(calmNatural(level.getBlockState(snapshot.getPos()))&&journal.placed.add(snapshot.getPos().asLong()))journal.setDirty();
@@ -38,7 +38,7 @@ public final class DivineHistory extends SavedData {
  public void capture(ServerPlayer p,BlockPos pos){var level=p.serverLevel();var state=level.getBlockState(pos);if(p.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(pos))>4096||placed.contains(pos.asLong())||level.getBlockEntity(pos)!=null||!natural(state))return;
   if(blocks.size()>=16384){var it=blocks.keySet().iterator();it.next();it.remove();}blocks.putIfAbsent(pos.asLong(),new Snapshot(p.getUUID(),state,level.getGameTime()));setDirty();
  }
- @SubscribeEvent(priority=EventPriority.LOWEST) public static void breakBlock(BlockEvent.BreakEvent e){if(!(e.getLevel() instanceof ServerLevel level)||MINING.get()||!(e.getPlayer() instanceof ServerPlayer p)||!DivineWill.wearing(p)||!DivineSeven.settings(p).getBoolean("area_mine"))return;
+ @SubscribeEvent(priority=EventPriority.LOWEST) public static void breakBlock(BlockEvent.BreakEvent e){if(e instanceof ExcaliburTerrain.PillarBreak||!(e.getLevel() instanceof ServerLevel level)||MINING.get()||!(e.getPlayer() instanceof ServerPlayer p)||!DivineWill.wearing(p)||!DivineSeven.settings(p).getBoolean("area_mine"))return;
   int radius=DivineSeven.miningRadius(p);MINING.set(true);try{for(int x=-radius;x<=radius;x++)for(int y=-radius;y<=radius;y++)for(int z=-radius;z<=radius;z++){var pos=e.getPos().offset(x,y,z);if(!level.hasChunkAt(pos)||!level.getWorldBorder().isWithinBounds(pos)||level.isOutsideBuildHeight(pos))continue;var state=level.getBlockState(pos);if(pos.equals(e.getPos())||state.isAir()||state.getDestroySpeed(level,pos)<0||state.getDestroySpeed(level,pos)>50||level.getBlockEntity(pos)!=null)continue;p.gameMode.destroyBlock(pos);}}finally{MINING.set(false);}
  }
  public static void twilightMine(ServerPlayer player,BlockPos center){

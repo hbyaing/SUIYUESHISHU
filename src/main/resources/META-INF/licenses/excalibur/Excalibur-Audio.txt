@@ -7,3 +7,7 @@ The public build uses a two-part, non-vocal charging sound for Excalibur.
 The mix in assets/starcrowndoll/sounds/excalibur/chant.ogg is made from
 three effects in that directory: charge.ogg, sanctuary.ogg and reveal.ogg.
 The sample credits and reproduction instructions are in docs/EXCALIBUR_ASSETS.md.
+
+The solid-impact detonation in sounds/excalibur/solid_impact.ogg is an
+original synthesis for this mod. Its reproducible source is
+tools/fate/excalibur_solid_impact.py. It contains no third-party samples.

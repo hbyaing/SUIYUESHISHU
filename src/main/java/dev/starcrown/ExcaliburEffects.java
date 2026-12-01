@@ -3,6 +3,7 @@ package dev.starcrown;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
@@ -19,10 +20,14 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.registries.RegistryObject;
 
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Supplier;
 
 /** Authoritative audiovisual cues. Only server-supplied paths are sent to observers. */
 final class ExcaliburEffects {
+    public static final int IMPACT_DELAY_TICKS = 16;
+
+    static final int IMPACT_SHAKE_RANGE = 88;
     enum Kind {
         VEIL(15), REVEAL(15), WIND(13), BEAM(ExcaliburChant.AFTER_HIT_TICKS), WIND_HIT(7), HIT(7), SANCTUARY(AvalonItem.DURATION), HEAL(20);
 
@@ -30,14 +35,18 @@ final class ExcaliburEffects {
         Kind(int ticks) { this.ticks = ticks; }
     }
 
-    private enum Cue {
-        VEIL, REVEAL, WIND_CHARGE, CHARGE, WIND, BEAM, IMPACT, SLASH, SANCTUARY, HEAL;
+    enum Cue {
+        VEIL, REVEAL, WIND_CHARGE, CHARGE, WIND, BEAM, IMPACT, SLASH, SANCTUARY, HEAL,
+        SOLID_IMPACT(IMPACT_SHAKE_RANGE);
 
         final RegistryObject<SoundEvent> sound;
-        Cue() {
+        Cue() { this(0); }
+
+        Cue(int fixedRange) {
             String id = "excalibur_" + name().toLowerCase(java.util.Locale.ROOT);
-            sound = StarcrownDoll.SOUNDS.register(id,
-                    () -> SoundEvent.createVariableRangeEvent(new ResourceLocation(StarcrownDoll.ID, id)));
+            var key = ResourceLocation.fromNamespaceAndPath(StarcrownDoll.ID, id);
+            sound = StarcrownDoll.SOUNDS.register(id, () -> fixedRange > 0
+                    ? SoundEvent.createFixedRangeEvent(key, fixedRange) : SoundEvent.createVariableRangeEvent(key));
         }
     }
 
@@ -81,6 +90,7 @@ final class ExcaliburEffects {
 
     static void register() {
         Cue.values(); // Register sound events while the mod's DeferredRegister is still open.
+        ExcaliburCameraSoundNetwork.register();
         SevenNetwork.CHANNEL.registerMessage(11, Effect.class, Effect::encode, Effect::decode,
                 Effect::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
     }
@@ -112,7 +122,18 @@ final class ExcaliburEffects {
         }
         emit(p, wind ? Kind.WIND : Kind.BEAM, muzzle, end, wind ? null : hitFace);
         play(p, start, wind ? Cue.WIND : Cue.BEAM, wind ? 1.1f : 2.3f);
-        if (!wind) play(p, end, Cue.IMPACT, 1.9f);
+        if (!wind && hitFace == null) play(p, end, Cue.IMPACT, 1.9f);
+    }
+
+    static void solidImpact(ServerLevel level, UUID casterId, Vec3 point) {
+        var caster = level.getServer().getPlayerList().getPlayer(casterId);
+        if (caster != null && caster.level() == level) {
+            play(caster, point, Cue.SOLID_IMPACT, 1.0f);
+        } else {
+            float pitch = .98f + .04f * level.random.nextFloat();
+            level.playSound(null, point.x, point.y, point.z, Cue.SOLID_IMPACT.sound.get(),
+                    SoundSource.PLAYERS, 1.0f, pitch);
+        }
     }
 
     static void beamHit(ServerPlayer p, Vec3 hit) {
@@ -131,8 +152,10 @@ final class ExcaliburEffects {
     }
 
     private static void play(ServerPlayer p, Vec3 pos, Cue cue, float volume) {
-        p.serverLevel().playSound(null, pos.x, pos.y, pos.z, cue.sound.get(), SoundSource.PLAYERS,
-                volume, .98f + .04f * p.getRandom().nextFloat());
+        float pitch = .98f + .04f * p.getRandom().nextFloat();
+        if ((cue == Cue.CHARGE || cue == Cue.BEAM || cue == Cue.IMPACT || cue == Cue.SOLID_IMPACT)
+                && ExcaliburCameraSoundNetwork.play(p, pos, cue.sound.get(), volume, pitch)) return;
+        p.serverLevel().playSound(null, pos.x, pos.y, pos.z, cue.sound.get(), SoundSource.PLAYERS, volume, pitch);
     }
 
     private static void emit(ServerPlayer p, Kind kind, Vec3 start, Vec3 end) {
@@ -142,7 +165,8 @@ final class ExcaliburEffects {
     private static void emit(ServerPlayer p, Kind kind, Vec3 start, Vec3 end, Direction hitFace) {
         var level = p.serverLevel();
         Vec3 middle = start.lerp(end, .5);
-        double radius = 64 + start.distanceTo(end) * .5;
+        double radius = (kind == Kind.BEAM && hitFace != null ? IMPACT_SHAKE_RANGE : 64)
+                + start.distanceTo(end) * .5;
         var near = new PacketDistributor.TargetPoint(middle.x, middle.y, middle.z, radius, level.dimension());
         SevenNetwork.CHANNEL.send(PacketDistributor.NEAR.with(() -> near),
                 new Effect(kind, level.dimension().location(), p.getId(), start, end, hitFace));

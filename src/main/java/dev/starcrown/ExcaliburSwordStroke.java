@@ -36,8 +36,7 @@ final class ExcaliburSwordStroke {
         axis.div(spacing);
         var toVertical = new Quaternionf().rotationTo(axis, new Vector3f(0, -1, 0));
         // Ease the authored cut angles separately so that a steep downward swing keeps its direction past 180°.
-        var blade = new Quaternionf().rotationY(shotYaw * weight).rotateX(bladeAngle * weight)
-                .mul(new Quaternionf().slerp(toVertical, weight));
+        var blade = new Quaternionf().rotationY(shotYaw * weight).rotateX(bladeAngle * weight).mul(toVertical);
         blade.transform(axis);
 
         // With the upper grip at P, the lower grip is P - axis * spacing. Their distance from each
@@ -52,7 +51,8 @@ final class ExcaliburSwordStroke {
         // The wrists can point across the body further than the shoulders can comfortably reach.
         var aim = new Vector3f(0F, -(float)Math.sin(reachAngle), -(float)Math.cos(reachAngle))
                 .rotateY(Math.max(-.75F, Math.min(.75F, shotYaw)));
-        var outward = new Vector3f(upperReach).normalize().lerp(aim, weight);
+        // At rest both palms meet in front of the sternum. The upper hand travels upward for the overhead stroke.
+        var outward = new Vector3f(0F, .60F, -.80F).lerp(aim, weight);
         outward.fma(-outward.dot(span), span).normalize();
         var newUpper = new Vector3f(lead).fma(along, span).fma(radius, outward);
         var newLower = new Vector3f(newUpper).fma(-spacing, axis);

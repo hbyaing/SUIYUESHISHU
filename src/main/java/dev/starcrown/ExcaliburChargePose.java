@@ -59,10 +59,7 @@ public final class ExcaliburChargePose implements IClientItemExtensions {
 
     @Override
     public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
-        var other = hand == InteractionHand.MAIN_HAND ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
-        if (entity.getItemInHand(other).isEmpty()) return HumanoidModel.ArmPose.ITEM;
-        return entity.isUsingItem() && entity.getUsedItemHand() == hand && ExcaliburItem.isConcealed(stack)
-                ? HumanoidModel.ArmPose.BLOCK : null;
+        return HumanoidModel.ArmPose.ITEM;
     }
 
     @Override
@@ -72,7 +69,10 @@ public final class ExcaliburChargePose implements IClientItemExtensions {
         var held = player.getItemInHand(hand);
         if (!(held.getItem() instanceof ExcaliburItem)) return false;
         boolean gatheringWind = ExcaliburItem.isConcealed(held) && player.isUsingItem() && player.getUsedItemHand() == hand;
-        if (!gatheringWind && chantHand(player) != hand) return false;
+        if (!gatheringWind && chantHand(player) != hand) {
+            placeFirstPersonSword(pose, arm, 0F, equip, swing);
+            return true;
+        }
         placeChargingSword(pose, player, arm, partial, equip);
         if (gatheringWind) {
             boolean left = arm == HumanoidArm.LEFT;
@@ -92,22 +92,21 @@ public final class ExcaliburChargePose implements IClientItemExtensions {
     }
 
     static void placeChargingSword(PoseStack pose, LocalPlayer player, HumanoidArm arm, float partial, float equip) {
-        int side = arm == HumanoidArm.LEFT ? -1 : 1;
-        float raise = ease(chargeAge(player, partial) / 9F);
-        var hand = arm == player.getMainArm() ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
-        var sword = player.getItemInHand(hand);
-        if (ExcaliburItem.isConcealed(sword)) {
-            pose.translate(side * .56F * (1F - raise), -.52F + .05F * raise - .6F * equip, -.72F - .115F * raise);
-            return;
-        }
-        pose.translate(side * .56F * (1F - raise), -.52F + .124F * raise - .6F * equip, -.72F - .214F * raise);
-        // Turn the broad face toward the camera about the baked hilt center as the sword rises.
-        boolean left = arm == HumanoidArm.LEFT;
-        var context = left ? ItemDisplayContext.FIRST_PERSON_LEFT_HAND : ItemDisplayContext.FIRST_PERSON_RIGHT_HAND;
-        var display = Minecraft.getInstance().getItemRenderer().getModel(sword, player.level(), player, player.getId())
-                .getTransforms().getTransform(context);
-        pose.rotateAround(Axis.YP.rotationDegrees(-side * display.rotation.y * raise),
-                side * display.translation.x, display.translation.y, display.translation.z);
+        placeFirstPersonSword(pose, arm, ease(chargeAge(player, partial) / 10F), equip, 0F);
+    }
+
+    /** Camera-space hilt positions fitted to the side grip and raised grip in the reference's 16:9 view. */
+    private static void placeFirstPersonSword(PoseStack pose, HumanoidArm arm, float raised, float equip, float swing) {
+        int side = arm == HumanoidArm.RIGHT ? 1 : -1;
+        float arc = Mth.sin(Mth.sqrt(swing) * Mth.PI);
+        float slash = Mth.sin(swing * Mth.PI);
+        // Rotate about the blue winding. Pull slightly away from the near plane during the cut.
+        pose.translate(side * (Mth.lerp(raised, .437F, 0F) - .14F * arc),
+                Mth.lerp(raised, -.358F, -.165F) + .11F * slash - .48F * equip,
+                Mth.lerp(raised, -.488F, -.38F) - .14F * arc);
+        pose.mulPose(Axis.ZP.rotationDegrees(side * (Mth.lerp(raised, 11.6F, 0F) + 58F * arc)));
+        pose.mulPose(Axis.XP.rotationDegrees(Mth.lerp(raised, 16.5F, 4F) - 37F * slash));
+        pose.mulPose(Axis.YP.rotationDegrees(side * (Mth.lerp(raised, -70F, 0F) - 14F * arc)));
     }
 
     static float ease(float value) {
@@ -161,14 +160,11 @@ public final class ExcaliburChargePose implements IClientItemExtensions {
         try {
             model.applyTransform(context, pose, left);
             float age = chargeAge(player, partial);
+            // part_1 runs from OBJ y=.667382 to 1.710300 on x=z=.5. The item renderer subtracts .5.
+            Vec3 root = bladePoint(pose, .167382F), tip = bladePoint(pose, 1.210300F);
             if (ExcaliburItem.isConcealed(stack)) {
-                Vec3 focus = bladePoint(pose, .70F);
-                double scale = context.firstPerson() ? .43 : .84;
-                var axis = pose.last().pose().transformDirection(0F, 1F, 0F, new Vector3f()).normalize();
-                ExcaliburVisuals.windChargeAt(buffers, age, focus, new Vec3(axis.x, axis.y, axis.z), scale);
+                ExcaliburVisuals.windChargeAt(buffers, age, root, tip);
             } else {
-                // part_1 runs from OBJ y=.667382 to 1.710300 on x=z=.5. The item renderer subtracts .5.
-                Vec3 root = bladePoint(pose, .167382F), tip = bladePoint(pose, 1.210300F);
                 ExcaliburVisuals.chargeAt(buffers, age, root, tip, context.firstPerson(), player.getId());
             }
         } finally {

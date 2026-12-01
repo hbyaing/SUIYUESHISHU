@@ -149,6 +149,7 @@ public final class ExcaliburItem extends SwordItem {
             }
         }
         ExcaliburEffects.release(player, wind, start, end, hit.getType() == HitResult.Type.BLOCK ? hit.getDirection() : null);
+        if (!wind && hit.getType() == HitResult.Type.BLOCK) ExcaliburTerrain.schedule(player, hit);
         player.displayClientMessage(Component.translatable(wind ? "message.starcrowndoll.excalibur.wind"
                 : "message.starcrowndoll.excalibur.light"), true);
     }

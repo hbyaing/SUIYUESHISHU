@@ -14,10 +14,11 @@ NAME = "excalibur_wind_pressure"
 SIZE = 128
 FRAMES = 36
 WAKE_ROWS = 16
+INNER_ROWS = 34
 
 
 def sample(image, x, y):
-    """Sample the intensity of a bitmap with transparent black outside the image."""
+    """Bilinear sample of one grayscale brush."""
     h, w = image.shape
     x = np.clip(x, 0, 1) * (w - 1)
     y = np.clip(y, 0, 1) * (h - 1)
@@ -35,47 +36,46 @@ def bake_sprite(particle_dir):
         images[name] = np.max(bitmap[:, :, :3], axis=2) * bitmap[:, :, 3]
     strip = Image.new("RGBA", (SIZE, SIZE * FRAMES))
     v, u = (np.indices((SIZE, SIZE)) + 0.5) / SIZE
-    # Leave a gutter between the repeating blade pattern and the two swing streaks.
-    height = np.clip((1 - v - WAKE_ROWS / SIZE) / (1 - WAKE_ROWS / SIZE), 0, 1)
+    # Independent rows keep the faint inner filaments from duplicating the outer white fold.
+    uv_y = SIZE * (1 - v)
+    outer_bottom = WAKE_ROWS + INNER_ROWS
+    outer_h = np.clip((uv_y - outer_bottom - 1) / (SIZE - outer_bottom - 2), 0, 1)
+    inner_h = np.clip((uv_y - WAKE_ROWS - 1) / (INNER_ROWS - 2), 0, 1)
     for i in range(FRAMES):
         phase = i / FRAMES
-        alpha = np.zeros((SIZE, SIZE))
 
-        def wisp(name, offset, turns, stretch, width, opacity, travel):
-            # Wrap both longitudinal travel and rotation to the first frame.
-            along = (height * stretch - phase * travel + offset) % 1
-            line = offset + turns * height - phase + 0.075 * np.sin(math.tau * (along + offset))
-            cross = ((u - line + 0.5) % 1 - 0.5) / width + 0.5
-            strength = sample(images[name], cross, along) * opacity
-            feather = np.sin(math.pi * along) ** 0.4
-            return np.clip(strength * feather, 0, 1)
+        def fold(h, offset, turns, stretch, width, opacity, brush):
+            # The long crest and trailing shoulder share one edge and vanish together at each packet end.
+            pulse = (h * stretch - phase + offset) % 1
+            envelope = np.maximum(0, np.sin(math.pi * pulse)) ** 1.45
+            center = offset + turns * h - phase + .065 * np.sin(math.tau * (pulse + offset))
+            delta = (u - center + .5) % 1 - .5
+            w = width * (.24 + .76 * envelope)
+            stroke = sample(images[brush], np.clip(.5 + delta / (2 * w), 0, 1), pulse)
+            crest = np.exp(-((delta / (.17 * w + .0025)) ** 2))
+            membrane = np.exp(-(((delta + .43 * w) / (.51 * w)) ** 2))
+            fork = np.exp(-(((delta + .92 * w) / (.09 * w + .002)) ** 2))
+            opacity_profile = .81 * crest + (.14 + .22 * stroke) * membrane + .27 * fork * envelope
+            ends = np.clip(np.minimum(h / .075, (1 - h) / .05), 0, 1)
+            return opacity * envelope * ends * np.minimum(opacity_profile, 1)
 
-        # Long, asymmetric raised edges peel away from a mostly open center.
-        # Each core splits into one or two fine currents as it travels up the sword.
-        streams = [
-            ("slash_03", .07, .83, 1.16, .59, 1.00, 1),
-            ("trace_06", .13, .77, 1.29, .48, .77, 1),
-            ("trace_02", .12, .91, 1.67, .83, .99, 1),
-            ("slash_03", .59, .66, .97, .54, .88, 1),
-            ("trace_06", .66, .64, 1.11, .56, .66, 1),
-            ("trace_02", .53, .80, 1.43, .68, .96, 1),
-            ("flame_03", .17, .89, 1.47, .65, .28, 1),
-            ("flame_03", .73, .72, 1.65, .51, .22, 2),
-        ]
-        for stream in streams:
-            alpha = 1 - (1 - alpha) * (1 - wisp(*stream))
-        ends = np.minimum(1, np.minimum(height / 0.09, (1 - height) / 0.055))
-        alpha = np.clip(alpha * ends * 1.18, 0, .89)
-        # The narrow integral strip only appears while swinging. Reuse one iris of the trace brush.
+        white = fold(outer_h, .07, .72, 1.35, .14, .89, "slash_03")
+        curl = fold(outer_h, .59, .56, 1.66, .10, .72, "trace_06")
+        inner = fold(inner_h, .35, .90, 1.55, .069, .52, "trace_02")
+        alpha = np.where(uv_y > outer_bottom, 1 - (1 - white) * (1 - curl), inner)
+        cool = np.where(uv_y > outer_bottom, curl / np.maximum(.001, white + curl), .13)
+        # A curved, one-sided wake cross section picks up a small moving break from the flame brush.
         across = np.clip((v - (1 - WAKE_ROWS / SIZE)) * SIZE / WAKE_ROWS, 0, 1)
-        edge = sample(images["trace_06"], .5 + (across - .5) * .58, .19 + .62 * u)
-        pulse = .75 + .25 * np.cos(math.tau * (u - phase))
-        wake = .58 * edge * np.sin(math.pi * u) ** .63 * np.sin(math.pi * across) ** 2 * pulse
-        alpha = np.where(v > 1 - WAKE_ROWS / SIZE, wake, alpha)
+        peak = np.exp(-((across - .34) / .115) ** 2)
+        shoulder = np.exp(-((across - .54) / .25) ** 2)
+        brush = sample(images["flame_03"], across, (u - phase) % 1)
+        wake = (.65 * peak + (.12 + .18 * brush) * shoulder) * np.sin(math.pi * u) ** .62
+        alpha = np.where(uv_y < WAKE_ROWS, wake, alpha)
+        cool = np.where(uv_y < WAKE_ROWS, .30 * shoulder, cool)
         pixels = np.empty((SIZE, SIZE, 4), dtype="uint8")
-        pixels[:, :, 0] = 191 + 64 * alpha
-        pixels[:, :, 1] = 197 + 58 * alpha
-        pixels[:, :, 2] = 201 + 54 * alpha
+        pixels[:, :, 0] = 241 - 53 * cool + 11 * alpha
+        pixels[:, :, 1] = 244 - 12 * cool + 10 * alpha
+        pixels[:, :, 2] = 245 - 5 * cool + 9 * alpha
         pixels[:, :, 3] = np.rint(255 * alpha)
         strip.paste(Image.fromarray(pixels), (0, i * SIZE))
     texture = ASSETS / "textures/item" / (NAME + ".png")
@@ -90,20 +90,23 @@ def bake_mesh():
     obj = ["# Wind shells follow the same item-space axis as excalibur.obj.", "mtllib " + NAME + ".mtl"]
     vertex_base = 1
     # y/radius in item units. The unwrapped silver blade runs from y=.667 to 1.710.
-    rings = [(.59, .020), (.65, .060), (.76, .079), (.91, .090),
-             (1.10, .073), (1.30, .085), (1.51, .066), (1.64, .043),
-             (1.71, .025), (1.745, .004)]
-    for name, sides, scale, twist in (("outer_wake", 20, 1.0, 0.0), ("inner_current", 12, .57, 2.31)):
+    rings = [(.64, .018), (.69, .040), (.80, .069), (.93, .104),
+             (1.09, .088), (1.28, .098), (1.47, .074), (1.61, .049),
+             (1.70, .022), (1.742, .004)]
+    for name, sides, scale, twist, bottom, top in (
+        ("outer_wake", 16, 1, 0, WAKE_ROWS + INNER_ROWS, SIZE),
+        ("inner_current", 10, .59, 1.7, WAKE_ROWS, WAKE_ROWS + INNER_ROWS),
+    ):
         obj.extend(["o " + name, "usemtl pressure"])
         for y, radius in rings:
             t = (y - rings[0][0]) / (rings[-1][0] - rings[0][0])
             for j in range(sides + 1):
                 a = math.tau * j / sides + twist
-                bend = .012 * math.sin(math.tau * t) * math.sin(math.pi * t)
+                bend = .018 * math.sin(math.tau * t) * math.sin(math.pi * t)
                 x = 0.5 + scale * (radius * math.cos(a) + bend)
                 z = 0.5 + scale * radius * .80 * math.sin(a)
                 obj.append(f"v {x:.6f} {y:.6f} {z:.6f}")
-                v = (WAKE_ROWS + 1 + t * (SIZE - WAKE_ROWS - 2)) / SIZE
+                v = (bottom + 1 + t * (top - bottom - 2)) / SIZE
                 obj.append(f"vt {j / sides:.6f} {v:.6f}")
         for ring in range(len(rings) - 1):
             for side in range(sides):
@@ -111,17 +114,19 @@ def bake_mesh():
                 face = [a, a + sides + 1, a + sides + 2, a + 1]
                 obj.append("f " + " ".join(f"{v}/{v}" for v in face))
         vertex_base += len(rings) * (sides + 1)
-    # Two narrow curved wakes touch the blade at one end and taper into its swing plane.
+    # Stagger the broad mid-blade wake, shorter tip streak and a fine lower filament along the swing.
     # Three-sided cross sections stay visible from either hand and from an observer's back.
     obj.extend(["o swing_wakes", "usemtl pressure"])
-    for height, sweep, angle in ((1.59, .42, -.44), (1.32, .29, -.21)):
+    for height, sweep, angle, thickness in (
+        (1.48, .49, -.46, .033), (1.66, .33, -.29, .020), (1.20, .25, -.53, .014)
+    ):
         for i in range(7):
             t = i / 6
-            turn = .78 * t
-            x = .52 + sweep * math.sin(turn) / math.sin(.78)
-            y = height - sweep * (1 - math.cos(turn)) / math.sin(.78)
-            z = .51 + sweep * t * angle
-            radius = .001 + .019 * math.sin(math.pi * t) ** .62
+            turn = 1.10 * t
+            x = .52 + sweep * math.sin(turn) / math.sin(1.10)
+            y = height - sweep * (1 - math.cos(turn)) / math.sin(1.10)
+            z = .51 + sweep * t * angle + .022 * math.sin(math.pi * t)
+            radius = .0005 + thickness * math.sin(math.pi * t) ** .62
             for k in range(4):
                 a = math.tau * k / 3
                 obj.append(f"v {x:.6f} {y + radius * math.cos(a):.6f} {z + radius * .57 * math.sin(a):.6f}")

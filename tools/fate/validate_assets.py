@@ -68,29 +68,41 @@ def check_excalibur_display():
             assert all(math.isclose(axis, scale[0]) for axis in scale), (context, scale)
             assert all(display[context]["scale"] == scale for display in sheath_models), context
             if view == "firstperson":
-                assert scale[0] > .73, "First-person blade reverted to the shorter two-hand model"
-                for model_display in (sword, *sheath_models):
+                assert math.isclose(scale[0], .855), "First-person winding and skin hand scales must agree"
+                assert sword[context]["rotation"] == [0, 0, 0] and sword[context]["translation"] == [0, 0, 0], (
+                    f"{context}: the first-person grip supplies the hilt position and blade rotation"
+                )
+                for model_display in sheath_models:
                     pitch, _, roll = model_display[context]["rotation"]
-                    assert abs(pitch) < .001 and abs(roll) < .001, f"{context}: blade or scabbard tilts from vertical"
+                    assert abs(pitch) < .001 and abs(roll) < .001, f"{context}: scabbard tilts from vertical"
             else:
                 assert math.isclose(scale[0], 1.28), "First-person tuning changed the calibrated third-person sword"
     return {view: sword[f"{view}_righthand"]["scale"][0] for view in ("firstperson", "thirdperson")}
 
 
-def check_excalibur_chant():
-    audio = (ASSETS / "sounds/excalibur/chant.ogg").read_bytes()
-    expected = "eca52db1736fe5e343c47074061ff0fe410236b9b1bac8ba525435570f92dcf4"
-    assert hashlib.sha256(audio).hexdigest() == expected, "Public charge sound differs from the 1.20.56 mix"
+def check_excalibur_audio(name, expected, expected_rate, expected_samples):
+    audio = (ASSETS / f"sounds/excalibur/{name}.ogg").read_bytes()
+    assert hashlib.sha256(audio).hexdigest() == expected, f"Unexpected Excalibur {name} mix"
     assert audio.startswith(b"OggS"), "Missing Ogg header"
     header = 27 + audio[26]
     assert audio[header:header + 7] == b"\x01vorbis", "Missing Vorbis identification header"
     channels, rate = struct.unpack_from("<BI", audio, header + 11)
-    assert (channels, rate) == (1, 48000), "Expected mono 48 kHz Vorbis"
+    assert (channels, rate) == (1, expected_rate), f"Expected mono {expected_rate} Hz Vorbis"
     last_page = audio.rfind(b"OggS")
     assert audio[last_page+5] & 4, "Missing end-of-stream page"
     samples, = struct.unpack_from("<Q", audio, last_page+6)
-    assert samples == 583369, "Public charge sound is out of sync with the beam"
+    assert samples == expected_samples, f"Unexpected {name} duration"
     return {"sample_rate": rate, "samples": samples, "sha256": expected}
+
+
+def check_solid_impact():
+    event = json.loads((ASSETS / "sounds.json").read_text(encoding="utf-8"))["excalibur_solid_impact"]
+    assert event["sounds"] == [{"name": "starcrowndoll:excalibur/solid_impact", "attenuation_distance": 88}]
+    for lang in ("en_us", "zh_cn"):
+        subtitles = json.loads((ASSETS / f"lang/{lang}.json").read_text(encoding="utf-8"))
+        assert subtitles[event["subtitle"]]
+    return check_excalibur_audio("solid_impact",
+        "f15726ab294574055b9516fd5b494218a8fb4b80c37c7c7ac47d18ac52e4cf0e", 44100, 123480)
 
 
 if __name__ == "__main__":
@@ -101,5 +113,7 @@ if __name__ == "__main__":
         assert all(len(p) == 3 and all(math.isfinite(v) for v in p) for p in path["points"])
     report["analysis_paths"] = len(paths)
     report["excalibur_hand_scales"] = check_excalibur_display()
-    report["excalibur_chant"] = check_excalibur_chant()
+    report["excalibur_chant"] = check_excalibur_audio("chant",
+        "eca52db1736fe5e343c47074061ff0fe410236b9b1bac8ba525435570f92dcf4", 48000, 583369)
+    report["excalibur_solid_impact"] = check_solid_impact()
     print(json.dumps(report, indent=2))

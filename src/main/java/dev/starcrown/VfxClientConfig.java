@@ -17,6 +17,12 @@ public final class VfxClientConfig {
     public static final ForgeConfigSpec.DoubleValue HUANGWU_RESOLUTION=BUILDER
         .comment("Huangwu integration width/height relative to the window. 0.5 = balanced, 0.33 = low GPU, 1.0 = native (LITE also respects its pixel cap). Skill logic is unchanged.")
         .defineInRange("huangwuVolumeResolution",0.5,0.25,1.0);
+    public static final ForgeConfigSpec.BooleanValue EXCALIBUR_RELEASE_CAMERA=BUILDER
+        .comment("Use the vanilla rear third-person perspective during your Excalibur chant and release.")
+        .define("excaliburReleaseCamera",true);
+    public static final ForgeConfigSpec.DoubleValue EXCALIBUR_IMPACT_SHAKE=BUILDER
+        .comment("Camera shake from nearby Excalibur block impacts. Set to 0 to disable.")
+        .defineInRange("excaliburImpactShake",1.0,0.0,1.0);
     private static final ForgeConfigSpec SPEC=BUILDER.build();
     public static void register(){ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT,SPEC,"starcrowndoll-client.toml");}
 }

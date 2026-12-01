@@ -55,7 +55,9 @@
     "defaultRequire": 0
   },
   "client": [
+    "ExcaliburCamera",
     "ExcaliburAirHand",
+    "ExcaliburBladeMaterial",
     "ExcaliburPlayerGrip",
     "ExcaliburSupportItem",
     "HumilityPlayerRenderer",

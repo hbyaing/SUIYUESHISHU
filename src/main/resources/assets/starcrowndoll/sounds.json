@@ -95,6 +95,15 @@
       "starcrowndoll:excalibur/impact"
     ]
   },
+  "excalibur_solid_impact": {
+    "subtitle": "subtitles.starcrowndoll.excalibur_solid_impact",
+    "sounds": [
+      {
+        "name": "starcrowndoll:excalibur/solid_impact",
+        "attenuation_distance": 88
+      }
+    ]
+  },
   "excalibur_slash": {
     "subtitle": "subtitles.starcrowndoll.excalibur_slash",
     "sounds": [

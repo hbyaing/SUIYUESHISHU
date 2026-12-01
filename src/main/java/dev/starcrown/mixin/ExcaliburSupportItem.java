@@ -31,7 +31,7 @@ public abstract class ExcaliburSupportItem {
             @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/PoseStack;pushPose()V", shift = At.Shift.AFTER),
             @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/PoseStack;m_85836_()V", shift = At.Shift.AFTER)
     }, remap = false, require = 1, allow = 1)
-    private void turnCastingWrist(LivingEntity entity, ItemStack stack, ItemDisplayContext display, HumanoidArm arm,
+    private void turnSwordWrist(LivingEntity entity, ItemStack stack, ItemDisplayContext display, HumanoidArm arm,
                                   PoseStack pose, MultiBufferSource buffers, int light, CallbackInfo ci) {
         if (entity instanceof AbstractClientPlayer player) ExcaliburGrip.applyWrist(player, arm, pose);
     }

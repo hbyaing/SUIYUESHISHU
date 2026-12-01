@@ -108,25 +108,40 @@ public final class ExcaliburChantHands {
         model.applyTransform(context, weapon, left);
         int side = left ? -1 : 1;
         // Both the mesh hilt and the Invisible Air envelope are centered on this axis.
-        var wrist = weapon.last().pose().transformPosition(side * .012F, .013F, .010F, new Vector3f());
-        var forward = new Vector3f(-side * .47F, .44F, -.53F).normalize();
-        drawArm(pose, buffers, light, player, renderer, left ? HumanoidArm.LEFT : HumanoidArm.RIGHT, wrist, forward, 0F, .76F);
+        drawArm(pose, buffers, light, player, renderer, left ? HumanoidArm.LEFT : HumanoidArm.RIGHT,
+                ordinaryWrist(weapon, side), ordinaryForward(side), 0F, .76F);
+    }
+
+    private static Vector3f ordinaryWrist(PoseStack weapon, int side) {
+        return weapon.last().pose().transformPosition(side * .012F, .013F, .010F, new Vector3f());
+    }
+
+    private static Vector3f ordinaryForward(int side) {
+        return new Vector3f(-side * .47F, .44F, -.53F).normalize();
     }
 
     private static void chargingArm(RenderHandEvent event, LocalPlayer player, PlayerRenderer renderer, HumanoidArm arm,
                                     PoseStack weapon, boolean upper, float reach) {
         int side = arm == HumanoidArm.RIGHT ? 1 : -1;
-        // Roll each native wrist around its own long axis to seat opposite palm corners on the winding.
-        float wristOffset = (upper ? .047F : .077F) - ("slim".equals(player.getModelName()) ? .022F : 0F);
-        float gripHeight = upper ? .044F : -.013F;
-        float depth = upper ? -.102F : -.016F;
-        var socket = weapon.last().pose().transformPosition(side * wristOffset, gripHeight, depth, new Vector3f());
-        var wrist = new Vector3f(side * .46F, -.94F, -.64F).lerp(socket, reach);
-        var shoulder = weapon.last().pose().transformPosition(0F, 0F, 0F, new Vector3f())
-                .add(side * 1.141F, -1.052F, .860F);
-        var forward = new Vector3f(wrist).sub(shoulder).normalize();
+        boolean slim = "slim".equals(player.getModelName());
+        // Fit the three corners of the palm end face on each native arm width. The blue winding
+        // sits against the inside edge. The lower palm approaches from the other side of the pommel.
+        var offset = upper ? (slim ? new Vector3f(.0006F, .0513F, -.0458F) : new Vector3f(.0025F, .0504F, -.0551F))
+                : new Vector3f(slim ? -.007F : -.023F, -.080F, -.033F);
+        var socket = weapon.last().pose().transformPosition(side * offset.x, offset.y, offset.z, new Vector3f());
+        var wrist = (upper ? ordinaryWrist(weapon, side) : new Vector3f(side * .46F, -.94F, -.64F)).lerp(socket, reach);
+        // The main forearm crosses in from the lower outside edge. The other palm comes up behind the pommel.
+        var forward = upper ? (slim ? new Vector3f(-side * .531F, .455F, -.715F) : new Vector3f(-side * .486F, .389F, -.783F))
+                : new Vector3f(-side * .64F, .43F, -.64F);
+        forward.normalize();
+        if (upper) {
+            var restForward = weapon.last().normal().transform(ordinaryForward(side)).normalize();
+            forward = restForward.lerp(forward, reach).normalize();
+        }
+        float roll = upper ? (slim ? .239F : .154F) : .50F;
+        float scale = upper ? net.minecraft.util.Mth.lerp(reach, .76F, slim ? .474F : .388F) : .41F;
         drawArm(event.getPoseStack(), event.getMultiBufferSource(), event.getPackedLight(),
-                player, renderer, arm, wrist, forward, side * (upper ? .539F : .940F), .69F);
+                player, renderer, arm, wrist, forward, side * roll * reach, scale);
     }
 
     private static void drawArm(PoseStack pose, MultiBufferSource buffers, int light, LocalPlayer player,

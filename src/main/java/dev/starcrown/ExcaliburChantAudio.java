@@ -18,6 +18,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -72,9 +73,11 @@ public final class ExcaliburChantAudio extends AbstractTickableSoundInstance {
     }
 
     private void moveWith(Player player) {
-        x = player.getX();
-        y = player.getEyeY() - .14;
-        z = player.getZ();
+        Vec3 origin = new Vec3(player.getX(), player.getEyeY() - .14, player.getZ());
+        Vec3 source = ExcaliburReleaseCamera.soundPosition(player, origin, false);
+        x = source.x;
+        y = source.y;
+        z = source.z;
     }
 
     @Override
