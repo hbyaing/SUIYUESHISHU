@@ -30,7 +30,6 @@ public final class TreasuryGateInput {
     private TreasuryGateInput() {}
 
     private static boolean isGate(ItemStack stack) {
-        if (stack.is(StarcrownDoll.GATE_OF_BABYLON.get())) return true;
         if (!stack.is(StarcrownDoll.EA.get())) return false;
         EaSkill skill = EaSkill.selected(stack);
         return skill == EaSkill.GATE_NORMAL || skill == EaSkill.GATE_FULL;

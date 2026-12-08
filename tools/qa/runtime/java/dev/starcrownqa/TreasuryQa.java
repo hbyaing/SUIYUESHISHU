@@ -1,5 +1,6 @@
 package dev.starcrownqa;
 
+import dev.starcrown.EaSkill;
 import dev.starcrown.treasury.TreasuryClient;
 import dev.starcrown.treasury.TreasuryItems;
 import dev.starcrown.treasury.TreasuryLayout;
@@ -173,7 +174,8 @@ public final class TreasuryQa {
             player.setGameMode(GameType.CREATIVE);
             player.teleportTo(level,BASE.x,BASE.y,BASE.z,0,0);
             player.getInventory().clearContent();
-            player.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(item("gate_of_babylon")));
+            player.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(item("ea")));
+            EaSkill.cycle(player, InteractionHand.MAIN_HAND);
             ready=true;
         });
     }
@@ -191,7 +193,7 @@ public final class TreasuryQa {
         if(!setup){initialize(mc);return;}
         if(!ready)return;
         if(!started){
-            if(!mc.player.getMainHandItem().is(item("gate_of_babylon")))return;
+            if(!mc.player.getMainHandItem().is(item("ea")) || EaSkill.selected(mc.player.getMainHandItem())!=EaSkill.GATE_NORMAL)return;
             started=true;
         }
         if(tick==432 && !persistenceChecked && ++cancelWait<=180)return;
@@ -200,20 +202,18 @@ public final class TreasuryQa {
             case 25 -> use(mc);
             case 72 -> gateShot(20,"treasury-normal");
             case 139 -> check("normal_cleaned_up",TreasuryClient.activeGateCount()==0);
-            case 145 -> mc.options.keyShift.setDown(true);
-            case 155 -> {check("sneaking_for_mode_switch",mc.player.isShiftKeyDown());use(mc);}
-            case 164 -> mc.options.keyShift.setDown(false);
-            case 179 -> use(mc);
+            case 155 -> onServer(player->EaSkill.cycle(player, InteractionHand.MAIN_HAND));
+            case 179 -> {check("ea_full_selected",EaSkill.selected(mc.player.getMainHandItem())==EaSkill.GATE_FULL);use(mc);}
             case 228 -> gateShot(100,"treasury-full");
             case 296 -> {
                 check("full_cleaned_up",TreasuryClient.activeGateCount()==0);
                 onServer(player->{
-                    player.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(item("chains_of_heaven")));
+                    EaSkill.cycle(player, InteractionHand.MAIN_HAND);
                     spawnTarget(player);
                     firstProbeOwner=player.getUUID();
                 });
             }
-            case 320 -> {check("chain_item_in_hand",mc.player.getMainHandItem().is(item("chains_of_heaven")));use(mc);}
+            case 320 -> {check("ea_chains_selected",EaSkill.selected(mc.player.getMainHandItem())==EaSkill.CHAINS);use(mc);}
             case 338 -> chainShot("chains-launch");
             case 365 -> {
                 chainShot("chains-bound");

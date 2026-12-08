@@ -45,6 +45,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.ProjectileImpactEvent;
 import net.minecraftforge.event.entity.EntityMobGriefingEvent;
@@ -172,6 +173,15 @@ public final class ExcaliburTests {
     }
 
     @GameTest(template = "empty")
+    public static void standaloneTreasuryItemsAreNotRegistered(GameTestHelper h) {
+        for (String path : List.of("gate_of_babylon", "chains_of_heaven")) {
+            h.assertTrue(!ForgeRegistries.ITEMS.containsKey(new ResourceLocation(StarcrownDoll.ID, path)),
+                    "Retired standalone treasury item must not be registered: " + path);
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "empty")
     public static void eaGateAndExcaliburKeepSeparateHandState(GameTestHelper h) {
         try (Arena arena = new Arena(h, 90)) {
             ServerPlayer player = arena.player;
@@ -179,7 +189,7 @@ public final class ExcaliburTests {
             player.setItemInHand(OFF, ea);
             EaSkill.cycle(player, OFF);
             h.assertTrue(player.gameMode.useItem(player, player.level(), ea, OFF).consumesAction()
-                            && player.getUseItem() == ea && player.getCooldowns().isOnCooldown(StarcrownDoll.GATE_OF_BABYLON.get()),
+                            && player.getUseItem() == ea && dev.starcrown.treasury.TreasuryItems.isOnCooldown(player, dev.starcrown.treasury.TreasuryItems.Ability.GATE),
                     "Offhand Ea must open the Gate of Babylon while the main hand holds Excalibur");
             player.releaseUsingItem();
             player.setShiftKeyDown(true);

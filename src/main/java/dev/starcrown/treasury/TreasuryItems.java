@@ -8,14 +8,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.UUID;
-import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -24,12 +21,7 @@ import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Rarity;
-import net.minecraft.world.item.TooltipFlag;
-import net.minecraft.world.item.UseAnim;
-import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
@@ -49,7 +41,6 @@ import net.minecraftforge.fml.common.Mod;
 
 @Mod.EventBusSubscriber(modid=StarcrownDoll.ID)
 public final class TreasuryItems {
-    private static final String FULL_POWER = "TreasuryFullPower";
     static final int LOCK_START = 25;
     private static final int RELEASE_COOLDOWN = 15;
     private static final double REACH = 32.0;
@@ -125,77 +116,44 @@ public final class TreasuryItems {
 
     private TreasuryItems() {}
 
-    private abstract static class TreasuryItem extends Item {
-        TreasuryItem() {
-            super(new Properties().stacksTo(1).fireResistant().rarity(Rarity.EPIC));
-        }
+    // Gate modes share one cooldown; chains remain independent. Enuma never uses these slots.
+    public enum Ability { GATE, CHAINS }
+    private record Cooldowns(int gateUntil, int chainsUntil) {}
+    private static final Map<Player, Cooldowns> SERVER_COOLDOWNS = new java.util.WeakHashMap<>();
+    private static final Map<Player, Cooldowns> CLIENT_COOLDOWNS = new java.util.WeakHashMap<>();
 
-        @Override
-        public InteractionResult useOn(UseOnContext context) {
-            Player player = context.getPlayer();
-            if (player == null) return InteractionResult.PASS;
-            return use(context.getLevel(), player, context.getHand()).getResult();
-        }
+    private static Map<Player, Cooldowns> cooldowns(Player player) {
+        return player.level().isClientSide ? CLIENT_COOLDOWNS : SERVER_COOLDOWNS;
     }
 
-    public static final class GateOfBabylon extends TreasuryItem {
-        @Override public int getUseDuration(ItemStack stack) { return Integer.MAX_VALUE; }
-
-        @Override public InteractionResult onItemUseFirst(ItemStack stack, UseOnContext context) {
-            return context.getPlayer() != null && !context.getPlayer().isShiftKeyDown() ? useOn(context) : InteractionResult.PASS;
-        }
-
-        private static boolean full(ItemStack stack) {
-            return stack.hasTag() && stack.getTag().getBoolean(FULL_POWER);
-        }
-
-        private static Component mode(ItemStack stack) {
-            return Component.translatable(full(stack) ? "message.starcrowndoll.gate_mode.full"
-                    : "message.starcrowndoll.gate_mode.normal").withStyle(ChatFormatting.GOLD);
-        }
-
-        @Override
-        public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
-            ItemStack stack = player.getItemInHand(hand);
-            if (!player.isShiftKeyDown()) return useGate(level, player, hand, full(stack));
-            if (!canUse(player, this)) return InteractionResultHolder.fail(stack);
-            if (player instanceof ServerPlayer owner) {
-                stack.getOrCreateTag().putBoolean(FULL_POWER, !full(stack));
-                owner.displayClientMessage(mode(stack), true);
-                owner.getCooldowns().addCooldown(this, 6);
-            }
-            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
-        }
-
-        @Override
-        public void appendHoverText(ItemStack stack, Level level, List<Component> lines, TooltipFlag flag) {
-            lines.add(mode(stack));
-            lines.add(Component.translatable("tooltip.starcrowndoll.gate_of_babylon"));
-        }
+    public static boolean isOnCooldown(Player player, Ability ability) {
+        Cooldowns value = cooldowns(player).get(player);
+        return value != null && player.tickCount < (ability == Ability.GATE ? value.gateUntil() : value.chainsUntil());
     }
 
-    public static final class ChainsOfHeaven extends TreasuryItem {
-        @Override
-        public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
-            return useChains(level, player, hand);
-        }
-
-        @Override public int getUseDuration(ItemStack stack) { return Integer.MAX_VALUE; }
-        @Override public UseAnim getUseAnimation(ItemStack stack) { return UseAnim.NONE; }
-
-        @Override
-        public InteractionResult onItemUseFirst(ItemStack stack, UseOnContext context) {
-            return useOn(context);
-        }
-
-        @Override
-        public void appendHoverText(ItemStack stack, Level level, List<Component> lines, TooltipFlag flag) {
-            lines.add(Component.translatable("tooltip.starcrowndoll.chains_of_heaven").withStyle(ChatFormatting.GOLD));
-        }
+    static void updateCooldown(Player player, Ability ability, int ticks) {
+        Map<Player, Cooldowns> state = cooldowns(player);
+        Cooldowns prev = state.getOrDefault(player, new Cooldowns(0, 0));
+        int until = player.tickCount + ticks;
+        state.put(player, ability == Ability.GATE
+                ? new Cooldowns(until, prev.chainsUntil()) : new Cooldowns(prev.gateUntil(), until));
     }
 
-    private static boolean canUse(Player player, Item ability) {
-        return player.isAlive() && !player.isSpectator() && !player.getCooldowns().isOnCooldown(ability);
+    private static void startCooldown(ServerPlayer owner, Ability ability, int ticks) {
+        updateCooldown(owner, ability, ticks);
+        TreasuryNetwork.sendCooldown(owner, ability, ticks);
+    }
+
+    private static boolean canUse(Player player, Ability ability) {
+        return player.isAlive() && !player.isSpectator() && !isOnCooldown(player, ability);
+    }
+
+    @SubscribeEvent
+    public static void removedTreasuryItems(net.minecraftforge.registries.MissingMappingsEvent event) {
+        for (var mapping : event.getMappings(net.minecraft.core.registries.Registries.ITEM, StarcrownDoll.ID)) {
+            String path = mapping.getKey().getPath();
+            if (path.equals("gate_of_babylon") || path.equals("chains_of_heaven")) mapping.ignore();
+        }
     }
 
     public static InteractionResultHolder<ItemStack> useGate(Level level, Player player, InteractionHand hand, boolean full) {
@@ -204,7 +162,7 @@ public final class TreasuryItems {
             return player.getUsedItemHand() == hand && player.getUseItem() == stack
                     ? InteractionResultHolder.consume(stack) : InteractionResultHolder.fail(stack);
         }
-        if (!canUse(player, StarcrownDoll.GATE_OF_BABYLON.get())) return InteractionResultHolder.fail(stack);
+        if (!canUse(player, Ability.GATE)) return InteractionResultHolder.fail(stack);
         player.startUsingItem(hand);
         if (!player.isUsingItem() || player.getUseItem() != stack) return InteractionResultHolder.fail(stack);
         if (player instanceof ServerPlayer owner) {
@@ -212,7 +170,7 @@ public final class TreasuryItems {
             Vec3 forward = Vec3.directionFromRotation(0, owner.getYRot());
             var cast = TreasuryNetwork.cast(owner, full ? 1 : 0, origin, forward, -1, origin);
             HELD_GATES.put(owner.getUUID(), new GateHold(owner, hand, stack, full, cast));
-            owner.getCooldowns().addCooldown(StarcrownDoll.GATE_OF_BABYLON.get(), TreasuryVolley.cycleTicks(full ? 100 : 20));
+            startCooldown(owner, Ability.GATE, TreasuryVolley.cycleTicks(full ? 100 : 20));
         }
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
     }
@@ -258,17 +216,16 @@ public final class TreasuryItems {
 
     @SubscribeEvent public static void logout(PlayerEvent.PlayerLoggedOutEvent event) { stopHeldGate(event.getEntity()); }
     @SubscribeEvent public static void dimension(PlayerEvent.PlayerChangedDimensionEvent event) { stopHeldGate(event.getEntity()); }
-    @SubscribeEvent public static void stopped(ServerStoppedEvent event) { HELD_GATES.clear(); }
+    @SubscribeEvent public static void stopped(ServerStoppedEvent event) { HELD_GATES.clear(); SERVER_COOLDOWNS.clear(); }
 
     public static InteractionResultHolder<ItemStack> useChains(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
-        // Releasing the use key arms the next press, for both Ea and standalone chains.
+        // Releasing the use key arms the next press.
         if (player.isUsingItem() && player.getUseItem() == stack) return InteractionResultHolder.consume(stack);
-        Item ability = StarcrownDoll.CHAINS_OF_HEAVEN.get();
-        if (!canUse(player, ability)) return InteractionResultHolder.fail(stack);
+        if (!canUse(player, Ability.CHAINS)) return InteractionResultHolder.fail(stack);
         if (player instanceof ServerPlayer owner) {
             int cooldown = TreasuryNetwork.releaseChains(owner) ? RELEASE_COOLDOWN : castChains(owner);
-            owner.getCooldowns().addCooldown(ability, cooldown);
+            startCooldown(owner, Ability.CHAINS, cooldown);
         }
         player.startUsingItem(hand);
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
@@ -300,8 +257,7 @@ public final class TreasuryItems {
         ItemStack stack = event.getItemStack();
         boolean eaPower = stack.is(StarcrownDoll.EA.get()) && !event.getEntity().isShiftKeyDown()
                 && EaSkill.selected(stack) != EaSkill.ENUMA;
-        boolean standaloneGate = stack.getItem() instanceof GateOfBabylon && !event.getEntity().isShiftKeyDown();
-        if (!(stack.getItem() instanceof ChainsOfHeaven) && !eaPower && !standaloneGate) return;
+        if (!eaPower) return;
         var result = stack.getItem().use(event.getLevel(), event.getEntity(), event.getHand());
         event.setCancellationResult(result.getResult());
         event.setCanceled(true);

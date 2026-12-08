@@ -40,7 +40,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 public final class TreasuryNetwork {
     static final int CHAIN_TICKS = 80;
     public static final int RELEASE_TICKS = 15;
-    private static final String VERSION = "3";
+    private static final String VERSION = "4";
     static final int MAX_GATES = 100;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(StarcrownDoll.ID, "treasury"), () -> VERSION, VERSION::equals, VERSION::equals);
@@ -120,6 +120,20 @@ public final class TreasuryNetwork {
                     () -> () -> TreasuryClient.release(release.id(),release.start())));
             ctx.setPacketHandled(true);
         }, direction);
+        CHANNEL.registerMessage(3, Cooldown.class, (cooldown, b) -> {
+            b.writeEnum(cooldown.ability()); b.writeVarInt(cooldown.ticks());
+        }, b -> new Cooldown(b.readEnum(TreasuryItems.Ability.class), b.readVarInt()), (cooldown, supply) -> {
+            var ctx = supply.get();
+            ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                    () -> () -> TreasuryClient.updateCooldown(cooldown.ability(), cooldown.ticks())));
+            ctx.setPacketHandled(true);
+        }, direction);
+    }
+
+    private record Cooldown(TreasuryItems.Ability ability, int ticks) {}
+
+    static void sendCooldown(ServerPlayer player, TreasuryItems.Ability ability, int ticks) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Cooldown(ability, ticks));
     }
 
     private record End(UUID id) {}

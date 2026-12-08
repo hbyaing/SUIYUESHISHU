@@ -20,6 +20,11 @@ import net.minecraftforge.fml.common.Mod;
 
 @Mod.EventBusSubscriber(modid=StarcrownDoll.ID, value=Dist.CLIENT)
 public final class TreasuryClient {
+    static void updateCooldown(TreasuryItems.Ability ability, int ticks) {
+        var player = net.minecraft.client.Minecraft.getInstance().player;
+        if (player != null) TreasuryItems.updateCooldown(player, ability, ticks);
+    }
+
     private static final long HELD = Long.MAX_VALUE;
     record Visual(TreasuryNetwork.Cast cast, int chainGateCount, long releaseAt) {
         List<TreasuryLayout.Gate> gates() { return cast.gates(); }

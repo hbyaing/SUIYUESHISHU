@@ -3,7 +3,6 @@ import com.mojang.authlib.GameProfile;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
-import dev.starcrown.treasury.TreasuryItems;
 import dev.starcrown.treasury.TreasuryNetwork;
 import dev.starcrown.treasury.TreasuryVolleyNetwork;
 import net.minecraft.network.chat.Component;
@@ -58,8 +57,6 @@ public class StarcrownDoll {
  public static final RegistryObject<Item> ETERNAL_RETURN=ITEMS.register("eternal_return",EternalReturnItem::new);
  public static final RegistryObject<Item> BAB_ILU=ITEMS.register("bab_ilu",FateItems.Key::new);
  public static final RegistryObject<Item> EA=ITEMS.register("ea",FateItems.Ea::new);
- public static final RegistryObject<Item> GATE_OF_BABYLON=ITEMS.register("gate_of_babylon",TreasuryItems.GateOfBabylon::new);
- public static final RegistryObject<Item> CHAINS_OF_HEAVEN=ITEMS.register("chains_of_heaven",TreasuryItems.ChainsOfHeaven::new);
  public static final RegistryObject<Item> EXCALIBUR=ITEMS.register("excalibur",ExcaliburItem::new);
  public static final RegistryObject<Item> AVALON=ITEMS.register("avalon",AvalonItem::new);
  public static final RegistryObject<Item> FISHING_GOD_FISH=ITEMS.register("fishing_god_fish",()->new Item(new Item.Properties()));
@@ -75,7 +72,7 @@ public class StarcrownDoll {
  public static boolean isYule(ItemStack stack){return stack.is(YULE_ITEM.get())||stack.is(CALM_ITEM.get());}
  public static boolean isYule(BlockState state){return state.is(YULE_DOLL.get())||state.is(CALM_DOLL.get());}
  public static BlockState dollState(ItemStack stack){return (stack.is(CALM_ITEM.get())?CALM_DOLL:stack.is(YULE_ITEM.get())?YULE_DOLL:stack.is(TWILIGHT_ITEM.get())?TWILIGHT_DOLL:DOLL).get().defaultBlockState();}
- public static final RegistryObject<CreativeModeTab> TAB=TABS.register("yishen_daiguan",()->CreativeModeTab.builder().title(net.minecraft.network.chat.Component.translatable("itemGroup.starcrowndoll")).icon(()->new ItemStack(ITEM.get())).displayItems((parameters,output)->{output.accept(ITEM.get());output.accept(TWILIGHT_ITEM.get());output.accept(YULE_ITEM.get());output.accept(CALM_ITEM.get());output.accept(SELF_ITEM.get());output.accept(WHITE_RICE.get());output.accept(ETERNAL_RETURN.get());output.accept(BAB_ILU.get());output.accept(GATE_OF_BABYLON.get());output.accept(CHAINS_OF_HEAVEN.get());output.accept(EXCALIBUR.get());output.accept(AVALON.get());output.accept(FISHING_GOD_FISH.get());output.accept(MINGGULONG_SPAWN_EGG.get());}).build());
+ public static final RegistryObject<CreativeModeTab> TAB=TABS.register("yishen_daiguan",()->CreativeModeTab.builder().title(net.minecraft.network.chat.Component.translatable("itemGroup.starcrowndoll")).icon(()->new ItemStack(ITEM.get())).displayItems((parameters,output)->{output.accept(ITEM.get());output.accept(TWILIGHT_ITEM.get());output.accept(YULE_ITEM.get());output.accept(CALM_ITEM.get());output.accept(SELF_ITEM.get());output.accept(WHITE_RICE.get());output.accept(ETERNAL_RETURN.get());output.accept(BAB_ILU.get());output.accept(EXCALIBUR.get());output.accept(AVALON.get());output.accept(FISHING_GOD_FISH.get());output.accept(MINGGULONG_SPAWN_EGG.get());}).build());
  public static final RegistryObject<BlockEntityType<DollEntity>> TYPE=TYPES.register("doll",()->BlockEntityType.Builder.of(DollEntity::new,DOLL.get(),TWILIGHT_DOLL.get(),YULE_DOLL.get(),CALM_DOLL.get(),SELF_DOLL.get()).build(null));
  static final DeferredRegister<net.minecraft.core.particles.ParticleType<?>> PARTICLES=DeferredRegister.create(ForgeRegistries.PARTICLE_TYPES,ID);
  public static final RegistryObject<net.minecraft.core.particles.SimpleParticleType> STAR=PARTICLES.register("star",()->new net.minecraft.core.particles.SimpleParticleType(false));
