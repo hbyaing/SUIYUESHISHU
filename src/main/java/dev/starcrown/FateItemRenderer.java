@@ -172,10 +172,12 @@ public final class FateItemRenderer extends BlockEntityWithoutLevelRenderer {
         double elapsed=Math.max(0,castAge)/20.0;
         double ramp=Math.min(elapsed,.5);
         double acceleration=ramp*ramp+Math.max(0,elapsed-.5);
-        boolean charged=castAge>=0&&EaChargeShader.ready();
+        boolean pack=ShaderPackCompat.active(), shadow=pack&&ShaderPackCompat.shadowPass();
+        boolean charged=castAge>=0&&!shadow&&(pack||EaChargeShader.ready());
+        if(shadow)ignition=0;
         for(Part part:sword?ea:key){
             BladeSpin spin=sword?eaSpins.get(part):null;
-            if(spin==null){drawPart(part,pose,buffers,light,ignition);continue;}
+            if(spin==null){drawPart(part,pose,buffers,light,ignition,pack);continue;}
             pose.pushPose();
             try{
                 Vector3f pivot=spin.pivot();
@@ -187,22 +189,23 @@ public final class FateItemRenderer extends BlockEntityWithoutLevelRenderer {
                 pose.translate(-pivot.x,-pivot.y,-pivot.z);
                 if(charged&&part.glow()!=null){
                     emit(part.data(),pose.last(),buffers.getBuffer(RenderType.entityCutoutNoCull(part.texture())),light);
-                    emit(part.data(),pose.last(),EaChargeShader.runes(buffers,part.glow()),EaChargeShader.runeCharge(castAge));
-                }else drawPart(part,pose,buffers,light,ignition);
+                    if(pack)emit(part.data(),pose.last(),EaChargeShader.packRunes(buffers,part.glow(),castAge),LightTexture.FULL_BRIGHT);
+                    else emit(part.data(),pose.last(),EaChargeShader.runes(buffers,part.glow()),EaChargeShader.runeCharge(castAge));
+                }else drawPart(part,pose,buffers,light,ignition,pack);
             }finally{pose.popPose();}
         }
         // The conducting sections turn beneath each short-lived channel. Submit after the opaque mesh
         // so the reverse side of each arc is hidden by the blade, guard and other sections.
         if(charged&&castAge>=10)for(Part part:ea){
             BladeSpin spin=eaSpins.get(part);
-            if(spin!=null&&part.glow()!=null)spin.arcs().draw(pose,buffers,castAge);
+            if(spin!=null&&part.glow()!=null)spin.arcs().draw(pose,buffers,castAge,pack);
         }
         }finally{pose.popPose();}
     }
-    private static void drawPart(Part part,PoseStack pose,MultiBufferSource buffers,int light,float ignition){
+    private static void drawPart(Part part,PoseStack pose,MultiBufferSource buffers,int light,float ignition,boolean pack){
         emit(part.data(),pose.last(),buffers.getBuffer(RenderType.entityCutoutNoCull(part.texture())),light);
         if(part.glow()==null||ignition<=0)return;
-        var out=buffers.getBuffer(RenderType.eyes(part.glow()));
+        var out=pack?EaChargeShader.packRunes(buffers,part.glow(),0):buffers.getBuffer(RenderType.eyes(part.glow()));
         if(ignition>=1)emit(part.data(),pose.last(),out,LightTexture.FULL_BRIGHT);
         else emitBelow(part.data(),pose.last(),out,runeBase+(runeTip-runeBase)*ignition);
     }

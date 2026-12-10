@@ -144,6 +144,9 @@ public final class EnkiduCompanion extends PathfinderMob implements GeoEntity {
     static void attributes(EntityAttributeCreationEvent event){
         event.put(StarcrownDoll.ENKIDU.get(),Mob.createMobAttributes().add(Attributes.MOVEMENT_SPEED,.30).build());
     }
+    // Keep the original five-tick blend back to the rest pose for unkeyed channels.
+    @Override public double getBoneResetTime() { return 5.0; }
+
     @Override public void registerControllers(AnimatableManager.ControllerRegistrar controllers){
         controllers.add(new AnimationController<>(this,"movement",4,state->state.setAndContinue(state.isMoving()?RUN:IDLE)));
     }

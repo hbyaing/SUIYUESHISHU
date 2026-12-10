@@ -641,6 +641,9 @@ public final class MingGuLongEntity extends Monster implements GeoEntity {
 
     public boolean canSpawn(MobSpawnType reason) { return reason != MobSpawnType.NATURAL || level().getDifficulty() != net.minecraft.world.Difficulty.PEACEFUL; }
 
+    // Keep the original five-tick blend back to the rest pose for unkeyed channels.
+    @Override public double getBoneResetTime() { return 5.0; }
+
     @Override public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
         controllers.add(new AnimationController<>(this, "minggulong_controller", 0, this::animationPredicate));
     }

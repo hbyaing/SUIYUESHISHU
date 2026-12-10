@@ -2,6 +2,12 @@ package dev.starcrownqa;
 
 import dev.starcrown.*;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.world.entity.projectile.Arrow;
 import net.minecraft.gametest.framework.*;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.*;
@@ -14,6 +20,7 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.gametest.*;
 import top.theillusivec4.curios.api.CuriosApi;
+import top.theillusivec4.curios.api.SlotContext;
 
 @GameTestHolder("eternalreturnqa") @PrefixGameTestTemplate(false)
 public final class EternalReturnTests {
@@ -25,7 +32,7 @@ public final class EternalReturnTests {
     }
     static void equip(ServerPlayer p,ItemStack stack) {
         var handler=CuriosApi.getCuriosInventory(p).resolve().orElseThrow();
-        handler.getStacksHandler("head").orElseThrow().getStacks().setStackInSlot(0,stack);
+        handler.getStacksHandler(EternalReturn.SLOT).orElseThrow().getStacks().setStackInSlot(0,stack);
         EternalReturn.updateAttributes(p);
     }
     static ItemStack equip(ServerPlayer p) {var stack=new ItemStack(StarcrownDoll.ETERNAL_RETURN.get());equip(p,stack);return stack;}
@@ -38,156 +45,245 @@ public final class EternalReturnTests {
         mob.moveTo(p.getX()+x,p.getY(),p.getZ());p.serverLevel().addFreshEntity(mob);return mob;
     }
     @GameTest(template="empty",templateNamespace="eternalreturnqa",timeoutTicks=60)
-    public static void realInventoryBurningAndConservation(GameTestHelper h) {
+    public static void singleBulkOverflowAndContainerContents(GameTestHelper h) {
         var p=player(h);try {
             var halo=new ItemStack(StarcrownDoll.ETERNAL_RETURN.get());
-            p.getInventory().setItem(9,halo);p.inventoryMenu.setCarried(new ItemStack(Items.DIAMOND,3));
+            p.getInventory().setItem(9,halo);p.inventoryMenu.setCarried(new ItemStack(Items.COBBLESTONE,3));
             p.inventoryMenu.clicked(9,1,ClickType.PICKUP,p);
-            check(h,p.inventoryMenu.getCarried().isEmpty()&&EternalReturn.kindling(halo)==3000,"real right-click burns cursor stack exactly once");
-            p.inventoryMenu.clicked(9,1,ClickType.PICKUP,p);
-            check(h,EternalReturn.kindling(p.inventoryMenu.getCarried())==3000,"empty cursor retrieves halo normally");
-            p.getInventory().setItem(10,new ItemStack(Items.IRON_INGOT,2));p.inventoryMenu.clicked(10,1,ClickType.PICKUP,p);
-            check(h,p.getInventory().getItem(10).isEmpty()&&EternalReturn.kindling(p.inventoryMenu.getCarried())==3200,"cursor halo burns target stack");
+            check(h,p.inventoryMenu.getCarried().getCount()==2&&EternalReturn.kindling(halo)==1,"one right click burns exactly one");
+            var rest=p.inventoryMenu.getCarried();EternalReturn.setKindling(halo,EternalReturn.CAP-1);
+            check(h,EternalReturn.burn(p,halo,rest,rest.getCount())==1&&rest.isEmpty(),"whole stack consumed at overflow; credit is clamped");
+            var box=new ItemStack(Items.SHULKER_BOX);
+            box.getOrCreateTagElement("BlockEntityTag").putString("CustomName","contents stay inside");
+            check(h,EternalReturn.burn(p,halo,box)==0&&box.isEmpty(),"at cap a container is still destroyed");
+            check(h,EternalReturn.awakened(halo)&&EternalReturn.kindling(halo)==EternalReturn.CAP,"cap & legacy awakened bit retained");
             h.succeed();
         }finally{close(p);}
     }
     @GameTest(template="empty",templateNamespace="eternalreturnqa",timeoutTicks=60)
-    public static void capAwakeningAndDurableFuel(GameTestHelper h) {
-        var p=player(h);try {
-            var halo=equip(p);check(h,EternalReturn.kindling(halo)==0,"new ornament starts at zero");
-            check(h,KindlingValues.value(new ItemStack(StarcrownDoll.ITEM.get()))==10000,"standard accessory worth 10000");
-            EternalReturn.setKindling(halo,EternalReturn.CAP-7);var diamonds=new ItemStack(Items.DIAMOND,64);
-            check(h,EternalReturn.burn(p,halo,diamonds)==7&&diamonds.getCount()==63,"cap consumes only required unit");
-            check(h,EternalReturn.awakened(halo),"first full fuel permanently awakens");
-            check(h,EternalReturn.burn(p,halo,diamonds)==0&&diamonds.getCount()==63,"full halo does not burn extra items");
-            var restored=ItemStack.of(halo.save(new net.minecraft.nbt.CompoundTag()));EternalReturn.setKindling(restored,0);
-            check(h,EternalReturn.awakened(restored)&&EternalReturn.kindling(halo)==EternalReturn.CAP,"fuel/awakening survive NBT; copies independent");
+    public static void headSlotProportionalDamageDefenseAndCurses(GameTestHelper h){
+        var p=player(h);var mob=enemy(p,2);try{
+            var halo=equip(p);
+            check(h,EternalReturn.equipped(p)==halo,"Curios head uses the actual item, not a copied stack");
+            EternalReturn.setKindling(halo,12_500_000);EternalReturn.updateAttributes(p);
+            near(h,p.getMaxHealth(),20,"fuel no longer subtracts maximum health");
+            EternalCombatSeedsTest.hit(mob,p.damageSources().playerAttack(p),10);
+            near(h,mob.getHealth(),973,"normal 10 scales first to 12, then to 27 (+125%)");
+            var arrow=new Arrow(EntityType.ARROW,p.level());arrow.setOwner(p);
+            mob.setHealth(1000);EternalCombatSeedsTest.hit(mob,p.damageSources().arrow(arrow,p),10);
+            near(h,mob.getHealth(),973,"the projectile owner's fuel has the same gain");
+            var magic=p.level().registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(DamageTypes.INDIRECT_MAGIC);
+            mob.setHealth(1000);EternalCombatSeedsTest.hit(mob,new DamageSource(magic,arrow,p),10);
+            near(h,mob.getHealth(),973,"player-attributed spell damage gets both scales once");
+            // An unowned source keeps these fixtures independent of Easy mob-damage scaling.
+            float before=p.getHealth();
+            EternalCombatSeedsTest.hit(p,p.damageSources().generic(),5);
+            near(h,before-p.getHealth(),5/2.25,"+125% defence divides regular post-armour damage by 2.25");
+            EternalReturn.data(p).putInt("seeds",5);
+            before=p.getHealth();
+            EternalCombatSeedsTest.hit(p,new DamageSource(magic),5);
+            near(h,before-p.getHealth(),5/2.25,"revised curse does not add old damage-per-seed vulnerability");
+            p.setHealth(4);p.heal(4);near(h,p.getHealth(),8,"ordinary healing is no longer halved");
+            equip(p,ItemStack.EMPTY);near(h,p.getMaxHealth(),20,"unequip cleanup");
             h.succeed();
-        }finally{close(p);}
+        }finally{mob.discard();close(p);}
     }
     @GameTest(template="empty",templateNamespace="eternalreturnqa",timeoutTicks=60)
-    public static void headOnlyAttributesAndNonlethalTiers(GameTestHelper h) {
-        var p=player(h);try {
-            var halo=equip(p);check(h,EternalReturn.equipped(p)==halo,"native Curios head slot is authoritative");
-            var item=(EternalReturnItem)halo.getItem();
-            check(h,!item.canEquip(new top.theillusivec4.curios.api.SlotContext("starcrowndoll_as_written",p,0,false,true),halo),"book slot rejected");
-            near(h,p.getMaxHealth(),28,"base health bonus");p.setHealth(14);
-            EternalReturn.setKindling(halo,EternalReturn.CAP);EternalReturn.updateAttributes(p);
-            near(h,p.getMaxHealth(),21,"highest penalty applied once, not accumulated");near(h,p.getHealth(),10.5,"health ratio preserved");
-            p.setHealth(.01f);EternalReturn.setKindling(halo,5_000_000);EternalReturn.updateAttributes(p);
-            check(h,p.isAlive()&&p.getHealth()>0,"tier changes cannot kill");
-            equip(p,ItemStack.EMPTY);near(h,p.getMaxHealth(),20,"unequip removes own modifier");h.succeed();
-        }finally{close(p);}
+    public static void kindlingPrecisionCapAndUnequipped(GameTestHelper h){
+        int[] fuels={-1,0,1,100_000,12_500_000,EternalReturn.CAP,Integer.MAX_VALUE};
+        String[] text={"0.00000%","0.00000%","0.00001%","1.00000%","125.00000%","335.50336%","335.50336%"};
+        double[] rates={0,0,1e-7,.01,1.25,3.3550336,3.3550336};
+        for(int i=0;i<fuels.length;i++){
+            check(h,EternalReturn.kindlingBonusPercent(fuels[i]).equals(text[i]),"exact tooltip value at fuel "+fuels[i]);
+            check(h,Math.abs(EternalReturn.kindlingBonusRate(fuels[i])-rates[i])<1e-12,"one rate source for fuel "+fuels[i]);
+        }
+        var p=player(h);var mob=enemy(p,2);try{
+            var halo=new ItemStack(StarcrownDoll.ETERNAL_RETURN.get());
+            EternalReturn.setKindling(halo,Integer.MAX_VALUE);
+            check(h,EternalReturn.kindling(halo)==EternalReturn.CAP,"item fuel clamps beyond limit");
+            p.setItemSlot(EquipmentSlot.OFFHAND,halo);
+            EternalCombatSeedsTest.hit(mob,p.damageSources().playerAttack(p),10);
+            near(h,mob.getHealth(),990,"offhand with max fuel does not boost damage");
+            EternalCombatSeedsTest.hit(p,p.damageSources().generic(),5);
+            near(h,p.getHealth(),15,"offhand with max fuel does not provide defence");
+            p.setItemSlot(EquipmentSlot.OFFHAND,ItemStack.EMPTY);
+            equip(p,halo);
+            mob.setHealth(1000);EternalCombatSeedsTest.hit(mob,p.damageSources().playerAttack(p),10);
+            near(h,1000-mob.getHealth(),12*4.3550336,"cap fuel is applied to the resolved hit, not health points");
+            float before=p.getHealth();
+            EternalCombatSeedsTest.hit(p,p.damageSources().generic(),5);
+            near(h,before-p.getHealth(),5/4.3550336,"max defence still takes positive damage");
+            EternalReturn.setKindling(halo,100_000);
+            mob.setHealth(1000);EternalCombatSeedsTest.hit(mob,p.damageSources().playerAttack(p),10);
+            near(h,1000-mob.getHealth(),12.12,"100,000 fuel gives +1% actual damage");
+            before=p.getHealth();EternalCombatSeedsTest.hit(p,p.damageSources().generic(),5);
+            near(h,before-p.getHealth(),5/1.01,"100,000 fuel gives +1% actual defence rating");
+            h.succeed();
+        }finally{mob.discard();p.setItemSlot(EquipmentSlot.OFFHAND,ItemStack.EMPTY);close(p);}
     }
     @GameTest(template="empty",templateNamespace="eternalreturnqa",timeoutTicks=60)
-    public static void combatSeedsActiveStorageAndFinisher(GameTestHelper h) {
-        var p=player(h);var enemy=enemy(p,2);try {
-            var halo=equip(p);EternalReturn.setKindling(halo,20000);
-            p.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(10);
-            var d=EternalReturn.data(p);
-            enemy.hurt(p.damageSources().playerAttack(p),10);
-            near(h,enemy.getHealth(),988,"base final damage bonus");check(h,d.getInt("seeds")==1,"direct hit generates seed");
-            enemy.invulnerableTime=0;enemy.hurt(p.damageSources().playerAttack(p),10);
-            check(h,d.getInt("seeds")==1,"seed generation throttled");
-            EternalReturn.action(p);check(h,!EternalReturn.active(p),"requires all twelve seeds");
+    public static void maximumProgressKeepsSingleProportionalBonus(GameTestHelper h){
+        var p=player(h);var mob=enemy(p,2);try{
+            var halo=equip(p);EternalReturn.setKindling(halo,EternalReturn.CAP);
+            EternalReturn.data(p).putInt("recursions",EternalReturn.CAP);
+            mob.setHealth(1000);EternalCombatSeedsTest.hit(mob,p.damageSources().playerAttack(p),10);
+            near(h,1000-mob.getHealth(),12*4.3550336,"double cap still applies fuel exactly once on the same resolved hit");
+            near(h,p.getMaxHealth(),20,"historic/debug turns do not invent free rebirth health");
+            check(h,EternalReturn.scars(p)==0,"historical turns do not become scars");
+            h.succeed();
+        }finally{mob.discard();close(p);}
+    }
+    @GameTest(template="empty",templateNamespace="eternalreturnqa",timeoutTicks=60)
+    public static void innateBonusesFollowFunctionalHead(GameTestHelper h){
+        var p=player(h);var mob=enemy(p,2);try{
+            var halo=new ItemStack(StarcrownDoll.ETERNAL_RETURN.get());
+            var head=CuriosEquipment.slots(p,EternalReturn.SLOT);
+            var speed=p.getAttributeValue(Attributes.MOVEMENT_SPEED);
+            p.getAttribute(Attributes.KNOCKBACK_RESISTANCE).setBaseValue(.10);
+            var resistance=p.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE);
+            var toughness=p.getAttribute(Attributes.ARMOR_TOUGHNESS);
+            var tick=new TickEvent.PlayerTickEvent(TickEvent.Phase.END,p);
+            var arrow=new Arrow(EntityType.ARROW,p.level());
+            var arrowDamage=p.damageSources().arrow(arrow,p);
+            p.setItemSlot(EquipmentSlot.OFFHAND,halo);
+            EternalReturn.tick(tick);
+            near(h,p.getAttributeValue(Attributes.MOVEMENT_SPEED),speed,"offhand speed remains unchanged");
+            near(h,p.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE),resistance,"offhand resistance remains unchanged");
+            mob.hurt(arrowDamage,10);near(h,mob.getHealth(),990,"offhand does not boost damage");
+
+            p.setItemSlot(EquipmentSlot.OFFHAND,ItemStack.EMPTY);
+            head.setStackInSlot(0,halo);
+            EternalReturn.tick(tick);
+            near(h,p.getAttributeValue(Attributes.MOVEMENT_SPEED),speed*1.2,"first eligible tick grants +20% speed");
+            near(h,p.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE),resistance+0.2,"20 percentage points of knockback resistance");
+            near(h,p.getAttributeValue(Attributes.ARMOR_TOUGHNESS),0,"without toughness, multiplying does not invent toughness");
+            var armor=p.getAttribute(Attributes.ARMOR);
+            near(h,armor.getValue(),0,"multiplicative armor does not invent flat armor");
+            armor.setBaseValue(10);
+            near(h,armor.getValue(),12,"effective +20% total armor");
+            EternalReturn.updateAttributes(p);
+            near(h,armor.getValue(),12,"armor modifier is installed only once");
+            toughness.setBaseValue(5);
+            near(h,p.getAttributeValue(Attributes.ARMOR_TOUGHNESS),6,"+20% total armor toughness");
+            var independent=new net.minecraft.world.entity.ai.attributes.AttributeModifier("Independent armor fixture",2,
+                    net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADDITION);
+            toughness.addTransientModifier(independent);
+            near(h,p.getAttributeValue(Attributes.ARMOR_TOUGHNESS),8.4,"multiply other modifiers without replacing them");
+
+            mob.invulnerableTime=0;mob.setHealth(1000);
+            mob.hurt(p.damageSources().playerAttack(p),10);near(h,mob.getHealth(),988,"melee receives one multiplier");
+            mob.invulnerableTime=0;mob.setHealth(1000);
+            mob.hurt(arrowDamage,10);near(h,mob.getHealth(),988,"arrow receives one multiplier from its owner");
+            mob.invulnerableTime=0;mob.setHealth(1000);
+            var magicType=p.level().registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(DamageTypes.INDIRECT_MAGIC);
+            var spell=new DamageSource(magicType,arrow,p); // Same direct projectile + causing caster contract as Iron's Magic Missile.
+            mob.invulnerableTime=0;mob.setHealth(1000);mob.hurt(spell,10);
+            near(h,mob.getHealth(),988,"player-attributed spell gets one 20% bonus");
+            arrow.setOwner(p);
+            mob.invulnerableTime=0;mob.setHealth(1000);mob.hurt(new DamageSource(magicType,arrow),10);
+            near(h,mob.getHealth(),988,"spell projectile with owner but no explicit caster gets the same single bonus");
+            mob.invulnerableTime=0;mob.setHealth(1000);mob.hurt(new DamageSource(magicType),10);
+            near(h,mob.getHealth(),990,"unattributed magic cannot borrow a nearby player's bonus");
+            var key=ResourceKey.create(Registries.DAMAGE_TYPE,new ResourceLocation(StarcrownDoll.ID,"eternal_embers"));
+            var embers=new DamageSource(p.level().registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(key),p);
+            mob.invulnerableTime=0;mob.setHealth(1000);
+            mob.hurt(embers,10);near(h,mob.getHealth(),990,"supplemental embers are never multiplied again");
+
+            p.getInventory().setItem(9,new ItemStack(net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(EternalLoveBook.ID)));
+            EternalReturn.updateAttributes(p);
+            near(h,p.getAttributeValue(Attributes.MOVEMENT_SPEED),speed*1.2,"no prior speed penalty or false inventory resonance");
+            check(h,!EternalReturn.resonant(p),"a carried book does not reverse the curse");
+
+            head.setStackInSlot(0,ItemStack.EMPTY);
+            EternalReturn.tick(tick);
+            near(h,p.getAttributeValue(Attributes.MOVEMENT_SPEED),speed,"unequip restores speed");
+            near(h,p.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE),resistance,"unequip restores knockback resistance");
+            near(h,p.getAttributeValue(Attributes.ARMOR_TOUGHNESS),7,"unequip leaves unrelated toughness source untouched");
+            near(h,armor.getValue(),10,"unequip restores original armor");
+            mob.invulnerableTime=0;mob.setHealth(1000);
+            mob.hurt(arrowDamage,10);near(h,mob.getHealth(),990,"unequip restores normal damage");
+            h.succeed();
+        }finally{mob.discard();p.setItemSlot(EquipmentSlot.OFFHAND,ItemStack.EMPTY);close(p);}
+    }
+    @GameTest(template="empty",templateNamespace="eternalreturnqa",timeoutTicks=60)
+    public static void invalidSlotsRemainRemovableAndInert(GameTestHelper h){
+        var p=player(h);
+        var legacy=CuriosEquipment.slots(p,CuriosEquipment.BOOK);
+        try {
+            var item=(EternalReturnItem)StarcrownDoll.ETERNAL_RETURN.get();
+            var halo=new ItemStack(item);
+            EternalReturn.setKindling(halo,12500000);
+            var head=CuriosEquipment.slots(p,EternalReturn.SLOT);
+            var valid=new SlotContext(EternalReturn.SLOT,p,0,false,true);
+            check(h,head!=null&&head.isItemValid(0,halo)&&item.canEquipFromUse(valid,halo),"functional head accepts relic");
+            for(String id:new String[]{CuriosEquipment.BOOK,"charm","curio","ring","body","offhand"}){
+                var wrong=new SlotContext(id,p,0,false,true);
+                check(h,!item.canEquip(wrong,halo)&&!item.canEquipFromUse(wrong,halo)&&item.canUnequip(wrong,halo),
+                        "reject normal and quick equip but allow legacy removal in "+id);
+            }
+            var cosmetic=new SlotContext(EternalReturn.SLOT,p,0,true,true);
+            check(h,!item.canEquip(cosmetic,halo)&&!item.canEquipFromUse(cosmetic,halo),"reject cosmetic head");
+            check(h,legacy!=null&&!legacy.isItemValid(0,halo),"book slot rejects ordinary placement");
+            p.setItemSlot(EquipmentSlot.OFFHAND,halo);
+            p.setItemSlot(EquipmentSlot.HEAD,halo.copy());
+            var legacyHalo=halo.copy();
+            legacy.setStackInSlot(0,legacyHalo); // establish saved legacy data; bypass interactive validation
+            var d=EternalReturn.data(p);d.putInt("seeds",12);
+            EternalReturn.updateAttributes(p);EternalReturn.action(p);
+            check(h,EternalReturn.equipped(p).isEmpty()&&!EternalReturn.active(p)&&EternalReturn.seeds(p)==12,
+                    "legacy placements cannot activate or spend seeds");
+            var death=new net.minecraftforge.event.entity.living.LivingDeathEvent(p,p.damageSources().generic());
+            EternalReturn.death(death);
+            check(h,!death.isCanceled(),"legacy placements cannot intercept death");
+            near(h,p.getMaxHealth(),20,"legacy placements do not modify attributes");
+            p.setHealth(4);p.heal(4);near(h,p.getHealth(),8,"legacy placements do not modify healing");
+            check(h,p.getOffhandItem()==halo&&legacy.getStackInSlot(0)==legacyHalo
+                    &&EternalReturn.kindling(legacyHalo)==12500000,"rejected relics and their stored fuel remain intact");
+
+            p.setItemSlot(EquipmentSlot.OFFHAND,ItemStack.EMPTY);
+            equip(p,halo);EternalReturn.action(p);
+            check(h,EternalReturn.active(p)&&p.getAbilities().mayfly,"correct slot can transform");
+            equip(p,ItemStack.EMPTY);
+            p.setItemSlot(EquipmentSlot.OFFHAND,halo);
+            check(h,!EternalReturn.active(p),"stale transformation is not active outside head");
+            EternalReturn.tick(new TickEvent.PlayerTickEvent(TickEvent.Phase.END,p));
+            check(h,!p.getAbilities().mayfly&&!d.contains("divine_release_until")&&EternalReturn.turns(p)==0
+                    &&EternalReturn.kindling(halo)==12500000,"unequip aborts and releases flight without reward or fuel loss");
+            h.succeed();
+        }finally{
+            p.setItemSlot(EquipmentSlot.OFFHAND,ItemStack.EMPTY);
+            if(legacy!=null)legacy.setStackInSlot(0,ItemStack.EMPTY);
+            close(p);
+        }
+    }
+    @GameTest(template="empty",templateNamespace="eternalreturnqa",timeoutTicks=60)
+    public static void releaseExpiresWithoutGrantingFreeProgress(GameTestHelper h){
+        var p=player(h);try{
+            var halo=equip(p);EternalReturn.setKindling(halo,20000);var d=EternalReturn.data(p);
+            d.putInt("seeds",11);EternalReturn.action(p);check(h,!EternalReturn.active(p),"eleven cannot activate");
             d.putInt("seeds",12);EternalReturn.action(p);
-            check(h,EternalReturn.active(p)&&d.getBoolean("enhanced")&&EternalReturn.kindling(halo)==10000,"enhancement burns exactly 10000");
-            check(h,d.getLong("active_until")-EternalReturn.now(p)==400,"enhanced active lasts twenty seconds");
-            near(h,d.getFloat("shield"),p.getMaxHealth()*.4,"active shield");
-            float before=enemy.getHealth();enemy.invulnerableTime=0;enemy.hurt(p.damageSources().playerAttack(p),10);
-            near(h,before-enemy.getHealth(),20,"additive base and active damage");near(h,d.getFloat("stored"),7,"enhanced stores thirty five percent");
-            before=enemy.getHealth();EternalReturn.finish(p);
-            near(h,before-enemy.getHealth(),(80+7)*1.5,"solitary target receives entire enhanced finisher without double bonus");
-            check(h,EternalReturn.fatigue(p)&&d.getFloat("shield")==0,"finisher clears shield and applies fatigue");
-            var fuel=new ItemStack(Items.DIAMOND);EternalReturn.burn(p,halo,fuel);
-            check(h,EternalReturn.kindling(halo)==10500,"fatigue halves fuel gain");
-            d.putInt("seeds",12);EternalReturn.action(p);check(h,!EternalReturn.active(p),"ninety second cooldown cannot be bypassed");h.succeed();
-        }finally{enemy.discard();close(p);}
-    }
-    @GameTest(template="empty",templateNamespace="eternalreturnqa",timeoutTicks=60)
-    public static void splitFinisherAndStorageCap(GameTestHelper h) {
-        var p=player(h);var main=enemy(p,2);var extra=enemy(p,4);try {
-            equip(p);p.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(10);var d=EternalReturn.data(p);
-            d.putInt("seeds",12);EternalReturn.action(p);check(h,!d.getBoolean("enhanced"),"zero fuel gives ordinary sixteen second active");
-            check(h,d.getLong("active_until")-EternalReturn.now(p)==320,"base duration");
-            d.putUUID("target",main.getUUID());d.putFloat("stored",400);float a=main.getHealth(),b=extra.getHealth();EternalReturn.finish(p);
-            near(h,a-main.getHealth(),480*.7,"main takes seventy percent");near(h,b-extra.getHealth(),480*.3,"nearby target takes thirty percent");h.succeed();
-        }finally{main.discard();extra.discard();close(p);}
-    }
-    @GameTest(template="empty",templateNamespace="eternalreturnqa",timeoutTicks=60)
-    public static void lethalRewindPrecedesTotemAndDebuffsPersist(GameTestHelper h) {
-        var p=player(h);try {
-            var halo=equip(p);EternalReturn.setKindling(halo,EternalReturn.CAP);EternalReturn.updateAttributes(p);
-            var d=EternalReturn.data(p);d.putLong("combat_until",EternalReturn.now(p)+200);d.putInt("memory",29);
-            p.setItemInHand(net.minecraft.world.InteractionHand.OFF_HAND,new ItemStack(Items.TOTEM_OF_UNDYING));
-            p.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED,800));
-            p.addEffect(new MobEffectInstance(MobEffects.ABSORPTION,800,1));p.setAbsorptionAmount(4);
-            p.hurt(p.damageSources().generic(),10000);
-            check(h,p.isAlive()&&p.getHealth()>=p.getMaxHealth()*.5,"actual fatal hit rewinds");
-            check(h,p.getOffhandItem().is(Items.TOTEM_OF_UNDYING),"rewind runs before vanilla and preserves totem");
-            check(h,d.getInt("memory")==30&&d.getBoolean("memory_finisher")&&d.getBoolean("free_enhanced"),"memory cap and awakened next enhancement: "+d+" equipped="+EternalReturn.equipped(p).save(new net.minecraft.nbt.CompoundTag()));
-            check(h,p.getAbsorptionAmount()==0&&p.getEffect(MobEffects.MOVEMENT_SPEED).getDuration()==400,"rewind clears temporary shield and halves positive effect duration");
-            check(h,EternalReturn.noNaturalHealing(p)&&EternalReturn.causalLocked(p),"rewind healing and causal penalties");
-            p.addEffect(new MobEffectInstance(MobEffects.POISON,100));check(h,p.getEffect(MobEffects.POISON).getDuration()==104,"scar extends negative effects once");
-            p.forceAddEffect(new MobEffectInstance(MobEffects.WITHER,100),null);check(h,p.getEffect(MobEffects.WITHER).getDuration()==104,"forced negative effect also extended once");
-            float hp=p.getHealth();p.invulnerableTime=0;p.hurt(p.damageSources().generic(),10);near(h,p.getHealth(),hp,"two second rewind immunity");
-            long ready=d.getLong("rewind_ready");equip(p,ItemStack.EMPTY);equip(p,halo);
-            check(h,d.getLong("rewind_ready")==ready&&d.getInt("scars")==1,"unequip does not reset cooldown/scars");
-            check(h,!EternalReturn.rewind(p,p.damageSources().generic()),"cooldown rejects a second rewind");
-            var unconsumedTotem=p.getOffhandItem();
-            d.putLong("immune_until",0);p.invulnerableTime=0;p.hurt(p.damageSources().generic(),10000);
-            check(h,!p.isAlive()&&unconsumedTotem.getCount()==1,"causal lock blocks totem consumption and rescue chaining; death drops the preserved totem");h.succeed();
+            check(h,EternalReturn.active(p)&&EternalReturn.seeds(p)==0
+                    &&d.getLong("divine_release_until")-EternalReturn.now(p)==700,"twelve flames buy exactly 35 seconds");
+            check(h,p.getAbilities().mayfly,"the functional slot already allows flight");EternalReturn.action(p);
+            check(h,EternalReturn.active(p)&&EternalReturn.turns(p)==0,"pressing again cannot grant a turn");
+            d.putLong("divine_release_until",EternalReturn.now(p));
+            EternalReturn.tick(new TickEvent.PlayerTickEvent(TickEvent.Phase.END,p));
+            check(h,EternalReturn.turns(p)==0&&EternalReturn.scars(p)==0&&EternalReturn.kindling(halo)==20000&&!EternalReturn.active(p),
+                    "release expiry only ends the state; no fuel, recycled flames or free turn");
+            check(h,p.getAbilities().mayfly,"expiry never strips worn flight");h.succeed();
         }finally{close(p);}
     }
     @GameTest(template="empty",templateNamespace="eternalreturnqa",timeoutTicks=60)
-    public static void incomingReductionShieldAndScars(GameTestHelper h) {
-        var p=player(h);try {
-            var halo=equip(p);p.setHealth(p.getMaxHealth());p.hurt(p.damageSources().generic(),5);
-            near(h,p.getHealth(),p.getMaxHealth()-4,"base incoming reduction is twenty percent");
-            EternalReturn.setKindling(halo,EternalReturn.CAP);EternalReturn.updateAttributes(p);p.setHealth(p.getMaxHealth());
-            var d=EternalReturn.data(p);d.putInt("scars",2);d.putLong("scars_until",EternalReturn.now(p)+12000);
-            p.invulnerableTime=0;p.hurt(p.damageSources().generic(),5);
-            near(h,p.getHealth(),p.getMaxHealth()-5*.8*1.21,"highest fuel and memory-scar incoming penalties add");
-            d.putInt("seeds",12);EternalReturn.action(p);float hp=p.getHealth(),shield=d.getFloat("shield");
-            p.invulnerableTime=0;p.hurt(p.damageSources().generic(),2);
-            near(h,p.getHealth(),hp,"active shield absorbs real final damage");
-            near(h,d.getFloat("shield"),shield-2*.8*1.16,"consuming fuel drops from cap tier immediately");h.succeed();
+    public static void oldProgressMigratesWithoutFreeRebirths(GameTestHelper h){
+        var p=player(h);try{
+            var legacy=new net.minecraft.nbt.CompoundTag();legacy.putInt("memory",19);legacy.putInt("seeds",7);legacy.putString("extra","untouched");
+            legacy.putLong("savior_until",Long.MAX_VALUE);
+            p.getPersistentData().put("starcrown_eternal_return",legacy);var halo=equip(p);EternalReturn.setKindling(halo,123456);
+            check(h,EternalReturn.turns(p)==19&&EternalReturn.seeds(p)==7&&legacy.getString("extra").equals("untouched"),
+                    "legacy progression migrated in place");
+            check(h,!legacy.contains("savior_until")&&!EternalReturn.active(p)&&EternalReturn.scars(p)==0,"old timers and free-turn benefits do not carry into rebirth");
+            near(h,p.getAttribute(Attributes.MAX_HEALTH).getBaseValue(),20,"no historical HP inflation");
+            check(h,EternalReturn.kindling(halo)==123456,"saved fuel is preserved");h.succeed();
         }finally{close(p);}
-    }
-    @GameTest(template="empty",templateNamespace="eternalreturnqa",timeoutTicks=60)
-    public static void healingReductionAndNaturalHealingOnly(GameTestHelper h) {
-        var p=player(h);try {
-            var halo=equip(p);EternalReturn.setKindling(halo,5_000_000);EternalReturn.updateAttributes(p);p.setHealth(5);
-            p.heal(10);near(h,p.getHealth(),14,"ten percent healing penalty");
-            var d=EternalReturn.data(p);d.putLong("fatigue_until",EternalReturn.now(p)+400);
-            var food=p.getFoodData();food.setFoodLevel(20);food.setSaturation(20);p.setHealth(5);
-            for(int i=0;i<20;i++)food.tick(p);near(h,p.getHealth(),5,"fatigue blocks actual food regeneration");
-            p.heal(2);near(h,p.getHealth(),6.8,"potion/direct healing remains allowed during fatigue");h.succeed();
-        }finally{close(p);}
-    }
-    @GameTest(template="empty",templateNamespace="eternalreturnqa",timeoutTicks=60)
-    public static void playerCloneRetainsCostsNotActiveShield(GameTestHelper h) {
-        var p=player(h);var next=player(h);try {
-            equip(p);var d=EternalReturn.data(p);d.putLong("rewind_ready",123456);d.putLong("active_ready",123000);
-            d.putInt("memory",20);d.putInt("scars",3);d.putLong("scars_until",200000);d.putLong("active_until",999999);d.putFloat("shield",100);
-            EternalReturn.clone(new PlayerEvent.Clone(next,p,true));var restored=EternalReturn.data(next);
-            check(h,restored.getLong("rewind_ready")==123456&&restored.getLong("active_ready")==123000&&restored.getInt("memory")==20
-                    &&restored.getInt("scars")==3,"death clone preserves permanent progression and cooldowns");
-            check(h,restored.getLong("active_until")==0&&restored.getFloat("shield")==0,"death clone cannot duplicate active or shield");
-            h.succeed();
-        }finally{close(p);close(next);}
-    }
-    @GameTest(template="empty",templateNamespace="eternalreturnqa",timeoutTicks=190)
-    public static void sixSecondSafeHistoryAndRewindFinishesFirst(GameTestHelper h) {
-        var p=player(h);var enemy=enemy(p,2);var halo=equip(p);var origin=p.position();
-        p.setHealth(20);EternalReturn.record(p);p.setNoGravity(true);
-        h.runAfterDelay(125,()->{try {
-            p.teleportTo(p.getX()+5,p.getY(),p.getZ());p.serverLevel().setBlockAndUpdate(p.blockPosition().below(),Blocks.STONE.defaultBlockState());
-            var d=EternalReturn.data(p);d.putInt("seeds",12);EternalReturn.action(p);d.putUUID("target",enemy.getUUID());
-            float before=enemy.getHealth();p.hurt(p.damageSources().generic(),10000);
-            check(h,p.isAlive()&&p.position().distanceTo(origin)<.01,"rewind returns to six-second safe history");
-            near(h,p.getHealth(),20,"recorded health restored above minimum");
-            check(h,enemy.getHealth()<before&&!EternalReturn.active(p)&&EternalReturn.fatigue(p),"lethal rewind resolves active finisher before teleport");h.succeed();
-        }finally{enemy.discard();close(p);}});
     }
 }

@@ -137,15 +137,17 @@ public final class TreasuryClient {
     }
 
     @SubscribeEvent public static void render(RenderLevelStageEvent event) {
-        if (ACTIVE.isEmpty() || world == null || world != Minecraft.getInstance().level) return;
+        if (ACTIVE.isEmpty() || world == null || world != Minecraft.getInstance().level
+                || dev.starcrown.ShaderPackCompat.shadowPass()) return;
+        boolean pack=dev.starcrown.ShaderPackCompat.active();
         var stage = event.getStage();
         GoldenGateRenderer.Pass pass;
         PoseStack pose = event.getPoseStack();
         if (stage == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) {
             pass = GoldenGateRenderer.Pass.BODY;
-        } else if (Minecraft.useShaderTransparency() && stage == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
+        } else if ((pack||Minecraft.useShaderTransparency()) && stage == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
             pass = GoldenGateRenderer.Pass.SORTED_HALO;
-        } else if (!Minecraft.useShaderTransparency() && stage == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
+        } else if (!pack && !Minecraft.useShaderTransparency() && stage == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
             pass = GoldenGateRenderer.Pass.HALO;
             // At the weather stage LevelRenderer has already put camera rotation in RenderSystem's model-view.
             pose = new PoseStack();

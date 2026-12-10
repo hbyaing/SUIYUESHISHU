@@ -37,7 +37,7 @@ public final class FateDrawHand extends RenderType {
     static void draw(PlayerRenderer renderer,AbstractClientPlayer player,boolean left,PoseStack pose,
                      MultiBufferSource original,int light,float age){
         float cold=FateClient.step(age,114,115)*(1-FateClient.step(age,141,147));
-        boolean tinted=shader!=null&&cold>0;
+        boolean tinted=!ShaderPackCompat.active()&&shader!=null&&cold>0;
         RenderType skin=tinted?SKIN.apply(player.getSkinTextureLocation()):null;
         MultiBufferSource source=original;
         if(tinted){

@@ -47,9 +47,15 @@ public final class EternalHaloBloom {
         emission=horizontal=vertical=scene=null;
         if(mesh!=null){mesh.close();mesh=null;}DRAWS.clear();collecting=false;
     }
+    private static void discard() {
+        DRAWS.clear();collecting=false;lastDrawCount=0;
+    }
     public static void capture(PoseStack pose) {
-        captureCalls++;if(collecting)worldCaptures++;
-        if(!collecting||failed||source==null||DRAWS.size()>=128)return;
+        captureCalls++;
+        if(!collecting)return;
+        if(ShaderPackCompat.active()||ShaderPackCompat.shadowPass()){discard();return;}
+        worldCaptures++;
+        if(failed||source==null||DRAWS.size()>=128)return;
         var projection=RenderSystem.getProjectionMatrix();
         // Inventory portraits and item activation use orthographic projections and do not enter world bloom.
         if(Math.abs(projection.m33())>.001f)return;
@@ -69,9 +75,12 @@ public final class EternalHaloBloom {
         }
     }
     @SubscribeEvent public static void render(RenderLevelStageEvent event) {
+        var stage=event.getStage();
+        if(stage!=RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS&&stage!=RenderLevelStageEvent.Stage.AFTER_PARTICLES)return;
+        // The pack owns MRT and the shadow target, even on stages that expose Minecraft's main FBO.
+        if(ShaderPackCompat.active()||ShaderPackCompat.shadowPass()){discard();return;}
         // The sky stage is skipped at short view distances; cutout terrain always precedes entities.
-        if(event.getStage()==RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS) {DRAWS.clear();collecting=true;return;}
-        if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_PARTICLES)return;
+        if(stage==RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS) {DRAWS.clear();collecting=true;return;}
         collecting=false;lastDrawCount=DRAWS.size();
         if(DRAWS.isEmpty()||!ready())return;
         var mc=Minecraft.getInstance();var main=mc.getMainRenderTarget();
@@ -105,9 +114,11 @@ public final class EternalHaloBloom {
     }
     private static void upload() {
         if(mesh!=null)return;
-        float[] data=EternalHaloRenderer.mesh();if(data.length==0)throw new IllegalStateException("Halo geometry not loaded");
-        var builder=new BufferBuilder(data.length*4);builder.begin(VertexFormat.Mode.TRIANGLES,DefaultVertexFormat.POSITION_TEX);
-        for(int i=0;i<data.length;i+=8)builder.vertex(data[i],data[i+1],data[i+2]).uv(data[i+6],data[i+7]).endVertex();
+        float[] data=EternalHaloRenderer.mesh();
+        int start=EternalHaloRenderer.worldMeshStart(data);
+        if(start==data.length)throw new IllegalStateException("Worn outer halo geometry not loaded");
+        var builder=new BufferBuilder((data.length-start)*4);builder.begin(VertexFormat.Mode.TRIANGLES,DefaultVertexFormat.POSITION_TEX);
+        for(int i=start;i<data.length;i+=8)builder.vertex(data[i],data[i+1],data[i+2]).uv(data[i+6],data[i+7]).endVertex();
         mesh=new VertexBuffer(VertexBuffer.Usage.STATIC);mesh.bind();mesh.upload(builder.end());VertexBuffer.unbind();
     }
     private static void targets(RenderTarget main) {

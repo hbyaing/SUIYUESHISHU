@@ -1,28 +1,30 @@
 package dev.starcrown.mixin;
 
-import dev.starcrown.EternalReturn;
-import net.minecraft.world.entity.*;
+import dev.starcrown.EternalResonance;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.effect.MobEffectInstance;
-import net.minecraft.world.damagesource.DamageSource;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+/** Add, force-add, and direct instant application are different vanilla paths. */
 @Mixin(LivingEntity.class)
 public abstract class EternalLife {
-    @Inject(method={"checkTotemDeathProtection(Lnet/minecraft/world/damagesource/DamageSource;)Z","m_21262_(Lnet/minecraft/world/damagesource/DamageSource;)Z"},
-            at=@At("HEAD"),cancellable=true,remap=false,require=1)
-    private void rewindBeforeTotem(DamageSource source,CallbackInfoReturnable<Boolean> result) {
-        var entity=(LivingEntity)(Object)this;
-        if(EternalReturn.rewind(entity,source))result.setReturnValue(true);
-        else if(EternalReturn.causalLocked(entity))result.setReturnValue(false);
+    private static final String ADD="(Lnet/minecraft/world/effect/MobEffectInstance;Lnet/minecraft/world/entity/Entity;)Z";
+    private static final String FORCE="(Lnet/minecraft/world/effect/MobEffectInstance;Lnet/minecraft/world/entity/Entity;)V";
+    @Inject(method={"addEffect"+ADD,"m_147207_"+ADD},at=@At("HEAD"),cancellable=true,remap=false,require=1)
+    private void starcrown$reject(MobEffectInstance effect,Entity source,CallbackInfoReturnable<Boolean> result){
+        if(EternalResonance.blocks((LivingEntity)(Object)this,effect.getEffect()))result.setReturnValue(false);
     }
-    @ModifyVariable(method={"addEffect(Lnet/minecraft/world/effect/MobEffectInstance;Lnet/minecraft/world/entity/Entity;)Z",
-            "m_147207_(Lnet/minecraft/world/effect/MobEffectInstance;Lnet/minecraft/world/entity/Entity;)Z",
-            "forceAddEffect(Lnet/minecraft/world/effect/MobEffectInstance;Lnet/minecraft/world/entity/Entity;)V",
-            "m_147215_(Lnet/minecraft/world/effect/MobEffectInstance;Lnet/minecraft/world/entity/Entity;)V"},
-            at=@At("HEAD"),argsOnly=true,remap=false,require=2)
-    private MobEffectInstance memoryScars(MobEffectInstance effect) {
-        return EternalReturn.extendNegative((LivingEntity)(Object)this,effect);
+    @Inject(method={"forceAddEffect"+FORCE,"m_147215_"+FORCE},at=@At("HEAD"),cancellable=true,remap=false,require=1)
+    private void starcrown$rejectForce(MobEffectInstance effect,Entity source,CallbackInfo result){
+        if(EternalResonance.blocks((LivingEntity)(Object)this,effect.getEffect()))result.cancel();
+    }
+    @ModifyVariable(method={"addEffect"+ADD,"m_147207_"+ADD,"forceAddEffect"+FORCE,"m_147215_"+FORCE},
+            at=@At("HEAD"),argsOnly=true,ordinal=0,remap=false,require=2)
+    private MobEffectInstance starcrown$bless(MobEffectInstance incoming){
+        return EternalResonance.infuse((LivingEntity)(Object)this,incoming);
     }
 }

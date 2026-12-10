@@ -3,11 +3,13 @@ package dev.starcrown;
 import java.io.IOException;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
@@ -43,6 +45,11 @@ public abstract class ExcaliburGold extends RenderType {
                         .createCompositeState(true));
     }
 
+    public static RenderType displayMaterial(RenderType original) {
+        // Only our OBJ metal changes. Do not turn the separate translucent Invisible Air mesh opaque.
+        return original == ITEM && ShaderPackCompat.active() ? Sheets.solidBlockSheet() : original;
+    }
+
     /** Each buffered item retains its bearer's intensity until the batch is actually drawn. */
     public static MultiBufferSource heldMaterial(MultiBufferSource buffers, LivingEntity bearer, ItemStack stack,
                                                 ItemDisplayContext display, boolean leftHand) {
@@ -60,8 +67,67 @@ public abstract class ExcaliburGold extends RenderType {
                 + .17F * ExcaliburChargePose.ease((chant - ExcaliburChant.LAST_LINE_TICK) / 45F);
         int step = Math.round(power * 64F);
         if (step == 0) return buffers;
+        if (ShaderPackCompat.active()) {
+            if (ShaderPackCompat.shadowPass()) return buffers; // only the real silhouette belongs in the shadow map
+            RenderType metal = Sheets.solidBlockSheet();
+            return type -> type == metal ? new LitBlade(buffers.getBuffer(type), step) : buffers.getBuffer(type);
+        }
         if (CHARGE[step] == null) CHARGE[step] = material(step);
         return type -> buffers.getBuffer(type == ITEM ? CHARGE[step] : type);
+    }
+
+    /** Send the original OBJ normals, UVs and overlay through the native material. Only blade
+     * vertices brighten as the chant builds; the hilt, shield, skin and foil remain normally lit. */
+    private static final class LitBlade implements VertexConsumer {
+        final VertexConsumer out;
+        final int level;
+        final float power;
+        boolean blade, hasColor;
+        int red, green, blue, alpha;
+        LitBlade(VertexConsumer out, int step) {
+            this.out = out;
+            this.power = step / 64f;
+            this.level = Math.round(240 * power);
+        }
+        @Override public VertexConsumer vertex(double x, double y, double z) {
+            hasColor = blade = false;
+            out.vertex(x, y, z); return this;
+        }
+        @Override public VertexConsumer color(int r, int g, int b, int a) {
+            // Baked quads submit COLOR immediately before UV0. Keep that order on the native
+            // destination while letting atlas coordinates identify the blade and its silver edge.
+            red = r; green = g; blue = b; alpha = a; hasColor = true; return this;
+        }
+        @Override public VertexConsumer uv(float u, float v) {
+            float edge = 0;
+            if (spriteWidth > 0 && spriteHeight > 0) {
+                float x = (u - spriteU) * 512 / spriteWidth, y = (v - spriteV) * 1024 / spriteHeight;
+                blade = (x >= 7 && x <= 217 && y >= 7 && y <= 1017)
+                        || (Math.abs(x - 422.5f) < 2 && Math.abs(y - 954.4f) < 1.5f);
+                if (blade && x <= 217) {
+                    double width = Math.max(1.5, 103.5 * Math.sqrt(Math.max(0, Math.min(1, (y-8.5)/98))));
+                    edge = (float)Math.max(0, Math.min(1, (Math.abs(x-112)/width-.64)/.30));
+                }
+            }
+            if (hasColor) {
+                if (blade) {
+                    // Lightmap alone would leave no charging cue in bright sunlight.
+                    out.color(Math.round(red + (255-red)*.32f*power),
+                            Math.round(green*(1-power*(.11f-.05f*edge))),
+                            Math.round(blue*(1-power*(.31f-.15f*edge))), alpha);
+                } else out.color(red,green,blue,alpha);
+            }
+            out.uv(u,v); return this;
+        }
+        @Override public VertexConsumer overlayCoords(int u, int v) { out.overlayCoords(u,v); return this; }
+        @Override public VertexConsumer uv2(int u, int v) {
+            // Boost block light only. The pack still owns directional sky light and materials.
+            out.uv2(blade ? Math.max(u, level) : u, v); return this;
+        }
+        @Override public VertexConsumer normal(float x, float y, float z) { out.normal(x,y,z); return this; }
+        @Override public void endVertex() { out.endVertex(); }
+        @Override public void defaultColor(int r,int g,int b,int a) { out.defaultColor(r,g,b,a); }
+        @Override public void unsetDefaultColor() { out.unsetDefaultColor(); }
     }
 
     private ExcaliburGold(String name, VertexFormat format, VertexFormat.Mode mode, int size,

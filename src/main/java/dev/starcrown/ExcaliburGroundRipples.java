@@ -55,6 +55,10 @@ final class ExcaliburGroundRipples {
         double spiral = rise(chant / 44) * (1 - rise((chant - ExcaliburChant.LAST_LINE_TICK) / 15));
         double sky = rise((chant - ExcaliburChant.LAST_LINE_TICK) / 1.8)
                 * (1 - rise((chant - ExcaliburChant.NAME_START_TICK) / 5));
+        if (f.pack) {
+            nativeRipples(f, center, age, spiral, sky);
+            return;
+        }
         int color = (phase << 8) | (int)(255 * spiral);
         int glow = (int)(255 * sky);
         for (Patch patch : mesh) {
@@ -62,6 +66,118 @@ final class ExcaliburGroundRipples {
             vertex(f, center, patch.x0, patch.z1, patch.y, color, glow);
             vertex(f, center, patch.x1, patch.z1, patch.y, color, glow);
             vertex(f, center, patch.x1, patch.z0, patch.y, color, glow);
+        }
+    }
+
+    // Native materials need genuine color, opacity and atlas UV, not the old shader's
+    // R/G tick counter and world-space UVs. Retain its 2.35-block spacing, travelling fronts,
+    // rotating invocation tile and eight sky-column spokes on the same cached ground surfaces.
+    private static final int SEGMENTS = 72;
+    private static final double TAU = 2 * Math.PI;
+    private final Clip clip = new Clip();
+    private void nativeRipples(ExcaliburVisuals.Frame f, Vec3 center, float age, double spiral, double sky) {
+        double wake = rise(age / 7), front = .52 + .125 * age;
+        if (wake < .006) return;
+        if (spiral > .01) {
+            double turn = age * .023, c = Math.cos(turn), s = Math.sin(turn);
+            double span = 6.7 - 2.4 * rise((age - 10) / 103);
+            for (var patch : mesh) {
+                clip.rect(patch.x0-center.x, patch.z0-center.z, patch.x1-center.x, patch.z1-center.z);
+                clip.plane(c,s,span); clip.plane(-c,-s,span);
+                clip.plane(-s,c,span); clip.plane(s,-c,span);
+                for (int i = 0; i < 12 && clip.n != 0; i++) clip.plane(DISK_X[i],DISK_Z[i],6.6);
+                // Clip before assigning UVs or the rotating decal will sample adjacent atlas artwork.
+                int alpha = (int)(83 * spiral * wake);
+                for (int i = 1; i + 1 < clip.n; i++) {
+                    spiralVertex(f, center, patch.y, 0, c,s,span,alpha);
+                    spiralVertex(f, center, patch.y, i, c,s,span,alpha);
+                    spiralVertex(f, center, patch.y, i+1, c,s,span,alpha);
+                    spiralVertex(f, center, patch.y, i+1, c,s,span,alpha);
+                }
+            }
+        }
+
+        for (int wave = Math.max(0, (int)Math.floor((front - 7.1) / 2.35)); ; wave++) {
+            double r = front - wave * 2.35;
+            if (r < .14) break;
+            if (r > 7.1) continue;
+            double width = .22 - .09 * r / 6.8;
+            double h = crestRadius(r,0,age);
+            for (int i=1; i<=SEGMENTS; i++) {
+                double a = (i-1)*TAU/SEGMENTS, b = i*TAU/SEGMENTS, next = crestRadius(r,b,age);
+                double mid = (h+next)*.5, fade = rise((mid-.36)/.34)*(1-rise((mid-5.45)/1.35))*wake;
+                if (fade > .006) {
+                    double pulse = .62 + .38*Math.sin(a*2 - mid*.43 + age*.030);
+                    double ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+                    band(f,center,ca*(h-width),sa*(h-width),cb*(next-width),sb*(next-width),
+                            cb*(next+width),sb*(next+width),ca*(h+width),sa*(h+width),
+                            0xffbb48, fade*(.36+.47*pulse));
+                }
+                h = next;
+            }
+        }
+        if (sky > .006) {
+            for (int i=0; i<8; i++) {
+                double a=i*TAU/8, tip=3.7+2.7*Math.sin(5*a+.63);
+                for(int j=0;j<12;j++) {
+                    double t=j/12.0,e=(j+1)/12.0,r0=.38+(tip-.38)*t,r1=.38+(tip-.38)*e;
+                    double aa=a+.09*Math.sin(3*a+.27*r0),bb=a+.09*Math.sin(3*a+.27*r1);
+                    double w=.06+.10*t;
+                    band(f,center,r0*Math.cos(aa-w),r0*Math.sin(aa-w),r1*Math.cos(bb-w),r1*Math.sin(bb-w),
+                            r1*Math.cos(bb+w),r1*Math.sin(bb+w),r0*Math.cos(aa+w),r0*Math.sin(aa+w),
+                            0xffdb71, sky*(1-t)*(.62+.32*Math.cos(r0*2.9-age*.32)));
+                }
+            }
+        }
+    }
+
+    private static double crestRadius(double r,double a,double age) {
+        return r-(.11+.028*r)*Math.sin(3*a+.72*r-.039*age)-.12*Math.sin(5*a-.43*r+.021*age);
+    }
+
+    private void band(ExcaliburVisuals.Frame f, Vec3 center,double ax,double az,double bx,double bz,
+                      double cx,double cz,double dx,double dz,int color,double alpha) {
+        ax+=center.x; bx+=center.x; cx+=center.x; dx+=center.x;
+        az+=center.z; bz+=center.z; cz+=center.z; dz+=center.z;
+        double y=heightAt(ax,az);
+        // Never span a void, wall or stair riser, even when two corner samples are coplanar.
+        if (!Double.isFinite(y) || y!=heightAt(bx,bz) || y!=heightAt(cx,cz) || y!=heightAt(dx,dz)
+                || y!=heightAt((ax+bx+cx+dx)*.25,(az+bz+cz+dz)*.25)) return;
+        y+=.023;
+        f.quad(0,new Vec3(ax,y,az),new Vec3(bx,y,bz),new Vec3(cx,y,cz),new Vec3(dx,y,dz),color,alpha);
+    }
+
+    private void spiralVertex(ExcaliburVisuals.Frame f,Vec3 center,double y,int index,double c,double s,
+                              double span,int alpha) {
+        double x=clip.x[index],z=clip.z[index];
+        float u=(float)((128.5+127*(.5+(c*x+s*z)/(2*span)))/512);
+        float v=(float)((128.5+127*(.5+(-s*x+c*z)/(2*span)))/512);
+        f.vertex(new Vec3(center.x+x,y+.019,center.z+z),u,v,0xeaa94a,alpha);
+    }
+
+    private static final double[] DISK_X = new double[12], DISK_Z = new double[12];
+    static {
+        for(int i=0;i<12;i++) { DISK_X[i]=Math.cos(i*TAU/12); DISK_Z[i]=Math.sin(i*TAU/12); }
+    }
+    /** Per-caster scratch for a rectangle clipped by four UV edges and a twelve-sided radius. */
+    private static final class Clip {
+        double[] x=new double[24], z=new double[24], u=new double[24], v=new double[24];
+        int n;
+        void rect(double x0,double z0,double x1,double z1) {
+            n=4; x[0]=x[1]=x0; x[2]=x[3]=x1; z[0]=z[3]=z0; z[1]=z[2]=z1;
+        }
+        void plane(double a,double b,double cap) {
+            if(n==0) return;
+            int count=0; double px=x[n-1],pz=z[n-1],dp=px*a+pz*b-cap;
+            for(int i=0;i<n;i++) {
+                double qx=x[i],qz=z[i],dq=qx*a+qz*b-cap;
+                if ((dp<=0)!=(dq<=0)) {
+                    double t=dp/(dp-dq); u[count]=px+(qx-px)*t; v[count++]=pz+(qz-pz)*t;
+                }
+                if(dq<=0) { u[count]=qx; v[count++]=qz; }
+                px=qx; pz=qz; dp=dq;
+            }
+            double[] swap=x; x=u; u=swap; swap=z; z=v; v=swap; n=count;
         }
     }
 
@@ -76,10 +192,14 @@ final class ExcaliburGroundRipples {
     private static int slot(int x, int z) { return (x & 15) | (z & 15) << 4; }
 
     double heightAt(Vec3 point) {
-        int x = Mth.floor(point.x), z = Mth.floor(point.z);
+        return heightAt(point.x, point.z);
+    }
+
+    private double heightAt(double px, double pz) {
+        int x = Mth.floor(px), z = Mth.floor(pz);
         Cell c = cells[slot(x, z)];
         if (c == null || c.x != x || c.z != z || c.layer != layer) return NONE;
-        return c.height[(point.x - x >= .5 ? 1 : 0) + (point.z - z >= .5 ? 2 : 0)];
+        return c.height[(px - x >= .5 ? 1 : 0) + (pz - z >= .5 ? 2 : 0)];
     }
 
     private void update(Player player, Vec3 center, long now) {

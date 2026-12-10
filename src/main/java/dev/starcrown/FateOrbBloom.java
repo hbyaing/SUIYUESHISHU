@@ -7,10 +7,15 @@ import java.nio.ByteBuffer;
 import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.*;
 
-/** Only key-tip orbs contribute emission; never threshold the world color. */
+/** Only key-tip orbs contribute emission to the vanilla pipeline; never threshold the world color. */
+@Mod.EventBusSubscriber(modid=StarcrownDoll.ID,value=Dist.CLIENT)
 public final class FateOrbBloom {
     private record Draw(Matrix4f model,Matrix4f projection,float age){}
     private static final List<Draw> draws=new ArrayList<>();
@@ -39,13 +44,20 @@ public final class FateOrbBloom {
         quad=new VertexBuffer(VertexBuffer.Usage.STATIC);quad.bind();quad.upload(b.end());VertexBuffer.unbind();}
         quad.bind();try{quad.drawWithShader(draw.model(),draw.projection(),program);}finally{VertexBuffer.unbind();}
     }
+    @SubscribeEvent public static void frame(TickEvent.RenderTickEvent event){
+        // A pack may be toggled between frames. Never replay a queue from a different pipeline.
+        if(event.phase==TickEvent.Phase.START)draws.clear();
+    }
+    private static boolean packOwnsFrame(){return ShaderPackCompat.active()||ShaderPackCompat.shadowPass();}
     static void draw(Matrix4f model,Matrix4f projection,float age){
+        if(packOwnsFrame()){draws.clear();return;}
         if(source==null||visible==null)return;var d=new Draw(new Matrix4f(model),new Matrix4f(projection),age);
         RenderSystem.enableDepthTest();RenderSystem.depthMask(false);RenderSystem.enableBlend();RenderSystem.defaultBlendFunc();orb(d,false);draws.add(d);
     }
     static void finish(){
-        var mc=Minecraft.getInstance();var main=mc.getMainRenderTarget();
+        if(packOwnsFrame()){draws.clear();return;}
         if(draws.isEmpty())return;
+        var mc=Minecraft.getInstance();var main=mc.getMainRenderTarget();
         if(failed||!enabled||source==null||blur==null||composite==null||Minecraft.useShaderTransparency()||main.getDepthTextureId()<0||GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING)!=main.frameBufferId){draws.clear();return;}
         try(VfxRenderState ignored=new VfxRenderState()){
             targets(main);blit(main,scene,GL11.GL_COLOR_BUFFER_BIT|GL11.GL_DEPTH_BUFFER_BIT);

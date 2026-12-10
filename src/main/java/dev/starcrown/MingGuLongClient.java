@@ -17,7 +17,7 @@ public final class MingGuLongClient {
     @SubscribeEvent
     public static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(StarcrownDoll.MINGGULONG.get(), MingGuLongRenderer::new);
-        event.registerEntityRenderer(StarcrownDoll.MINGGULONG_PROJECTILE.get(), MingGuLongEmptyRenderer::new);
-        event.registerEntityRenderer(StarcrownDoll.MINGGULONG_VORTEX.get(), MingGuLongEmptyRenderer::new);
+        event.registerEntityRenderer(StarcrownDoll.MINGGULONG_PROJECTILE.get(), MingGuLongEffectRenderer::new);
+        event.registerEntityRenderer(StarcrownDoll.MINGGULONG_VORTEX.get(), MingGuLongEffectRenderer::new);
     }
 }

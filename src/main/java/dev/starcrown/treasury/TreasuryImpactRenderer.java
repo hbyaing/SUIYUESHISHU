@@ -5,6 +5,8 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import dev.eavfx.WeaponPackGeometry;
+import dev.starcrown.ShaderPackCompat;
 import dev.starcrown.StarcrownDoll;
 import java.util.ArrayDeque;
 import javax.annotation.Nullable;
@@ -23,7 +25,6 @@ import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
-import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 
 @Mod.EventBusSubscriber(modid = StarcrownDoll.ID, value = Dist.CLIENT)
@@ -36,6 +37,7 @@ public final class TreasuryImpactRenderer extends RenderType {
     private static final RenderType MAIN = layer(false);
     private static final RenderType SORTED = layer(true);
     private static final ResourceLocation STAR = new ResourceLocation(StarcrownDoll.ID, "textures/treasury/impact_star.png");
+    private static final RenderType PACK_STARS = RenderType.entityTranslucentEmissive(STAR);
     private static final RenderType STARS = starLayer(false);
     private static final RenderType SORTED_STARS = starLayer(true);
     private static final MultiBufferSource.BufferSource BUFFER = MultiBufferSource.immediate(new BufferBuilder(65536));
@@ -123,15 +125,16 @@ public final class TreasuryImpactRenderer extends RenderType {
     }
 
     @SubscribeEvent public static void render(RenderLevelStageEvent event) {
-        if (ACTIVE.isEmpty() || world != Minecraft.getInstance().level) return;
-        boolean sorted = Minecraft.useShaderTransparency();
+        if (ACTIVE.isEmpty() || world != Minecraft.getInstance().level || ShaderPackCompat.shadowPass()) return;
+        boolean pack=ShaderPackCompat.active();
+        boolean sorted = pack || Minecraft.useShaderTransparency();
         if (event.getStage() != (sorted ? RenderLevelStageEvent.Stage.AFTER_PARTICLES :
                 RenderLevelStageEvent.Stage.AFTER_WEATHER)) return;
         // At AFTER_WEATHER the camera rotation is already in RenderSystem's model-view.
         PoseStack pose = sorted ? event.getPoseStack() : new PoseStack();
         Vec3 eye = event.getCamera().getPosition();
-        RenderType type = sorted ? SORTED : MAIN;
-        RenderType starType = sorted ? SORTED_STARS : STARS;
+        RenderType type = pack ? WeaponPackGeometry.EMISSIVE : sorted ? SORTED : MAIN;
+        RenderType starType = pack ? PACK_STARS : sorted ? SORTED_STARS : STARS;
         VertexConsumer out = BUFFER.getBuffer(type);
         VertexConsumer stars = STAR_BUFFER.getBuffer(starType);
         for (var burst : ACTIVE) {
@@ -145,27 +148,27 @@ public final class TreasuryImpactRenderer extends RenderType {
             pose.translate(relative.x, relative.y, relative.z);
             pose.pushPose();
             pose.mulPose(burst.plane);
-            Matrix4f m = pose.last().pose();
+            PoseStack.Pose m = pose.last();
             // Three adjoining bands keep a hot gold edge legible against both pale walls and a dark sky.
             float w = .15F * (1 - .5F * t);
-            band(out, m, radius - 1.45F*w, radius - .45F*w, 0xFF820E, .22F*fade, 0xFFAB27, .85F*fade);
-            band(out, m, radius - .45F*w, radius + .38F*w, 0xFFF2AA, fade, 0xFFD055, fade);
-            band(out, m, radius + .38F*w, radius + 1.20F*w, 0xFF830D, .94F*fade, 0xDB4D08, .25F*fade);
+            band(out, m, radius - 1.45F*w, radius - .45F*w, 0xFF820E, .22F*fade, 0xFFAB27, .85F*fade,pack);
+            band(out, m, radius - .45F*w, radius + .38F*w, 0xFFF2AA, fade, 0xFFD055, fade,pack);
+            band(out, m, radius + .38F*w, radius + 1.20F*w, 0xFF830D, .94F*fade, 0xDB4D08, .25F*fade,pack);
             for (int i = 0; i < 9; i++) {
                 float angle = burst.phase + i * Mth.TWO_PI / 9F;
                 float start = radius * (.62F + .15F * SIN[(i*5) % SEGMENTS]);
                 float length = (.49F + .22F * COS[(i*3) % SEGMENTS]) * (1 - t);
-                ray(out, m, angle, start, length, .075F * (1 - .6F*t), fade);
+                ray(out, m, angle, start, length, .075F * (1 - .6F*t), fade,pack);
             }
             pose.popPose();
-            drawSparks(stars, pose, event.getCamera(), burst, age, relative.length());
+            drawSparks(stars, pose, event.getCamera(), burst, age, relative.length(),pack);
             pose.popPose();
         }
         BUFFER.endBatch(type);
         STAR_BUFFER.endBatch(starType);
     }
 
-    private static void drawSparks(VertexConsumer out, PoseStack pose, Camera camera, Burst burst, float age, double distance) {
+    private static void drawSparks(VertexConsumer out, PoseStack pose, Camera camera, Burst burst, float age, double distance,boolean pack) {
         if (age >= 10) return;
         float close = Mth.clamp((float) distance / 2.5F, .25F, 1F);
         float strength = burst.flashStrength * close;
@@ -174,9 +177,9 @@ public final class TreasuryImpactRenderer extends RenderType {
             float size = close * (.45F + .87F * hot);
             pose.pushPose();
             pose.mulPose(camera.rotation());
-            Matrix4f m = pose.last().pose();
-            star(out, m, burst.phase + .2F, size * 1.3F, size * .74F, 0xFF9022, .60F * strength * hot);
-            star(out, m, burst.phase, size, size * .85F, 0xFFDE91, .95F * strength * hot);
+            PoseStack.Pose m = pose.last();
+            star(out, m, burst.phase + .2F, size * 1.3F, size * .74F, 0xFF9022, .60F * strength * hot,pack);
+            star(out, m, burst.phase, size, size * .85F, 0xFFDE91, .95F * strength * hot,pack);
             pose.popPose();
         }
         if (age < .4F) return;
@@ -196,44 +199,51 @@ public final class TreasuryImpactRenderer extends RenderType {
             double dy = v.x * up.x + v.y * up.y + v.z * up.z;
             float angle = (float) Mth.atan2(dy, dx);
             float size = close * (.18F + .27F * (1F - t));
-            star(out, pose.last().pose(), angle, size, size * .31F, 0xFFC45D, .87F * strength * fade);
+            star(out, pose.last(), angle, size, size * .31F, 0xFFC45D, .87F * strength * fade,pack);
             pose.popPose();
         }
     }
 
-    private static void star(VertexConsumer out, Matrix4f m, float angle, float width, float height, int color, float alpha) {
+    private static void star(VertexConsumer out, PoseStack.Pose m, float angle, float width, float height, int color, float alpha,boolean pack) {
         float c = Mth.cos(angle), s = Mth.sin(angle);
         float x = c * width, y = s * width, u = -s * height, v = c * height;
-        starVertex(out, m, -x-u, -y-v, 0, 1, color, alpha);
-        starVertex(out, m,  x-u,  y-v, 1, 1, color, alpha);
-        starVertex(out, m,  x+u,  y+v, 1, 0, color, alpha);
-        starVertex(out, m, -x+u, -y+v, 0, 0, color, alpha);
+        starVertex(out, m, -x-u, -y-v, 0, 1, color, alpha,pack);
+        starVertex(out, m,  x-u,  y-v, 1, 1, color, alpha,pack);
+        starVertex(out, m,  x+u,  y+v, 1, 0, color, alpha,pack);
+        starVertex(out, m, -x+u, -y+v, 0, 0, color, alpha,pack);
     }
 
-    private static void starVertex(VertexConsumer out, Matrix4f m, float x, float y, float u, float v, int color, float alpha) {
-        out.vertex(m, x, y, 0).color(color >>> 16, (color >>> 8) & 255, color & 255, (int) (255 * alpha))
+    private static void starVertex(VertexConsumer out, PoseStack.Pose m, float x, float y, float u, float v, int color, float alpha,boolean pack) {
+        if(pack){packVertex(out,m,x,y,u,v,color,alpha);return;}
+        out.vertex(m.pose(), x, y, 0).color(color >>> 16, (color >>> 8) & 255, color & 255, (int) (255 * alpha))
                 .uv(u, v).endVertex();
     }
 
-    private static void band(VertexConsumer out, Matrix4f m, float r0, float r1, int c0, float a0, int c1, float a1) {
+    private static void band(VertexConsumer out, PoseStack.Pose m, float r0, float r1, int c0, float a0, int c1, float a1,boolean pack) {
         for (int i = 0; i < SEGMENTS; i++) {
-            vertex(out, m, COS[i]*r0, SIN[i]*r0, c0, a0);
-            vertex(out, m, COS[i]*r1, SIN[i]*r1, c1, a1);
-            vertex(out, m, COS[i+1]*r1, SIN[i+1]*r1, c1, a1);
-            vertex(out, m, COS[i+1]*r0, SIN[i+1]*r0, c0, a0);
+            vertex(out, m, COS[i]*r0, SIN[i]*r0, c0, a0,pack);
+            vertex(out, m, COS[i]*r1, SIN[i]*r1, c1, a1,pack);
+            vertex(out, m, COS[i+1]*r1, SIN[i+1]*r1, c1, a1,pack);
+            vertex(out, m, COS[i+1]*r0, SIN[i+1]*r0, c0, a0,pack);
         }
     }
 
-    private static void ray(VertexConsumer out, Matrix4f m, float angle, float start, float length, float width, float alpha) {
+    private static void ray(VertexConsumer out, PoseStack.Pose m, float angle, float start, float length, float width, float alpha,boolean pack) {
         float x = Mth.cos(angle), y = Mth.sin(angle);
         float middle = start + length * .26F;
-        vertex(out, m, x*start, y*start, 0xFFF4BC, alpha);
-        vertex(out, m, x*middle-y*width, y*middle+x*width, 0xFFAA28, alpha);
-        vertex(out, m, x*(start+length), y*(start+length), 0xFF750C, .5F*alpha);
-        vertex(out, m, x*middle+y*width, y*middle-x*width, 0xFFAA28, alpha);
+        vertex(out, m, x*start, y*start, 0xFFF4BC, alpha,pack);
+        vertex(out, m, x*middle-y*width, y*middle+x*width, 0xFFAA28, alpha,pack);
+        vertex(out, m, x*(start+length), y*(start+length), 0xFF750C, .5F*alpha,pack);
+        vertex(out, m, x*middle+y*width, y*middle-x*width, 0xFFAA28, alpha,pack);
     }
 
-    private static void vertex(VertexConsumer out, Matrix4f m, float x, float y, int rgb, float alpha) {
-        out.vertex(m, x, y, 0).color(rgb >>> 16, (rgb >>> 8) & 255, rgb & 255, (int)(255 * alpha)).endVertex();
+    private static void vertex(VertexConsumer out, PoseStack.Pose m, float x, float y, int rgb, float alpha,boolean pack) {
+        if(pack){packVertex(out,m,x,y,.5f,.5f,rgb,alpha);return;}
+        out.vertex(m.pose(), x, y, 0).color(rgb >>> 16, (rgb >>> 8) & 255, rgb & 255, (int)(255 * alpha)).endVertex();
+    }
+
+    private static void packVertex(VertexConsumer out, PoseStack.Pose pose,float x,float y,float u,float v,int rgb,float a) {
+        WeaponPackGeometry.put(out,pose.pose(),x,y,0,u,v,(rgb>>16&255)/255f,(rgb>>8&255)/255f,
+                (rgb&255)/255f,a).normal(pose.normal(),0,0,1).endVertex();
     }
 }

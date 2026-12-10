@@ -21,9 +21,10 @@ public class DollItemRenderer extends BlockEntityWithoutLevelRenderer {
    return;
   }
   p.pushPose();
-  if(context==ItemDisplayContext.GUI&&StarcrownDoll.isYule(stack))DollRenderer.renderInventoryBody(StarcrownDoll.dollState(stack),p,b,light,overlay);
+  boolean inventory=context==ItemDisplayContext.GUI;
+  if(inventory)DollRenderer.renderInventoryBody(StarcrownDoll.dollState(stack),p,b,light,overlay);
   else DollRenderer.renderBody(StarcrownDoll.dollState(stack),p,b,light,overlay,raised);
   p.translate(.5,0,.5);var level=Minecraft.getInstance().level;double t=level==null?0:(level.getGameTime()+Minecraft.getInstance().getFrameTime())/20.;
-  DollRenderer.renderEffects(t,p,b,StarcrownDoll.isChengran(stack));p.popPose();
+  DollRenderer.renderEffects(t,p,b,StarcrownDoll.isChengran(stack),light,inventory);p.popPose();
  }
 }

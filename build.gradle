@@ -1,19 +1,28 @@
 plugins { id 'java'; id 'net.minecraftforge.gradle' version '[6.0,6.2)' }
-version='1.20.73'
+version='1.20.74'
 group='dev.starcrown'
 base { archivesName='YiShenDaiGuan-1.20.1' }
 java.toolchain.languageVersion=JavaLanguageVersion.of(17)
 minecraft { mappings channel:'official',version:'1.20.1'; runs { client { workingDirectory project.file('run'); property 'mixin.env.remapRefMap', 'true'; property 'mixin.env.refMapRemappingFile', project.file('build/createSrgToMcp/output.srg').absolutePath; args '--mixin', 'starcrowndoll.mixins.json';  mods { starcrowndoll { source sourceSets.main } } } } }
-dependencies { minecraft 'net.minecraftforge:forge:1.20.1-47.4.0' }
+dependencies { minecraft 'net.minecraftforge:forge:1.20.1-47.3.22' }
 repositories {
-    maven { url = 'https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/' }
     flatDir { dirs 'libs' }
+    maven {
+        url = 'https://api.modrinth.com/maven'
+        content { includeGroup 'maven.modrinth' }
+    }
 }
-// The project targets the supplied mesh.9 build, which is not published to Maven.
-dependencies { implementation fg.deobf('local:geckolib-forge-1.20.1:4.8.4-mesh.9') }
-dependencies { implementation fg.deobf('local:curios-forge:5.14.1+1.20.1') }
-// Compile against mesh.9's bundled math API; GeckoLib supplies it at runtime.
-dependencies { compileOnly files('libs/mclib-20.jar') }
+// Use the official Forge releases. Exact-name local files allow offline builds.
+def gecko = file('libs/geckolib-forge-1.20.1-4.4.9.jar').isFile()
+        ? 'local:geckolib-forge-1.20.1:4.4.9' : 'maven.modrinth:geckolib:RBA7lJaW'
+def curios = file('libs/curios-forge-5.11.0+1.20.1.jar').isFile()
+        ? 'local:curios-forge:5.11.0+1.20.1' : 'maven.modrinth:curios:QBtodtmR'
+dependencies {
+    implementation fg.deobf(gecko)
+    implementation fg.deobf(curios)
+    // The official GeckoLib distribution includes this exact jar at runtime.
+    compileOnly files('libs/mclib-20.jar')
+}
 tasks.withType(JavaCompile).configureEach { options.encoding='UTF-8' }
 jar.finalizedBy('reobfJar')
 

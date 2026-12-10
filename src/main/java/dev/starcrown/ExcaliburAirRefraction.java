@@ -22,7 +22,6 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.RegisterShadersEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
 import org.joml.Matrix4f;
 import org.joml.Vector2f;
@@ -40,8 +39,7 @@ public final class ExcaliburAirRefraction {
     private static int patch, patchWidth, patchHeight;
     private static boolean unavailable;
     private static final Matrix4f IDENTITY = new Matrix4f();
-    private static final boolean EXTERNAL_PIPELINE = ModList.get().isLoaded("oculus") || ModList.get().isLoaded("iris")
-            || ExcaliburAirRefraction.class.getResource("/net/optifine/shaders/Shaders.class") != null;
+    private static final boolean OPTIFINE = ExcaliburAirRefraction.class.getResource("/net/optifine/shaders/Shaders.class") != null;
 
     @Mod.EventBusSubscriber(modid = StarcrownDoll.ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
     public static final class Shaders {
@@ -50,7 +48,7 @@ public final class ExcaliburAirRefraction {
             release();
             shader = null;
             unavailable = false;
-            if (EXTERNAL_PIPELINE) return;
+            if (OPTIFINE) return; // this bridge only owns refraction on plain Forge/Oculus without a pack
             try {
                 var id = new ResourceLocation(StarcrownDoll.ID, "invisible_air_refraction");
                 event.registerShader(new ShaderInstance(event.getResourceProvider(), id, DefaultVertexFormat.POSITION),
@@ -72,6 +70,9 @@ public final class ExcaliburAirRefraction {
     }
 
     public static void draw(LivingEntity bearer, ItemStack stack, ItemDisplayContext context, boolean left, PoseStack pose) {
+        // The baked, animated wind-pressure mesh remains visible. Never sample any pack FBO,
+        // including the reflection/shadow passes; toggling a pack must not need a resource reload.
+        if (OPTIFINE || ShaderPackCompat.active() || ShaderPackCompat.shadowPass()) return;
         var mc = Minecraft.getInstance();
         if (shader == null || unavailable || bearer != mc.player || mc.getCameraEntity() != bearer
                 || !mc.options.getCameraType().isFirstPerson() || Boolean.getBoolean("starcrown.disableAirRefraction")) return;

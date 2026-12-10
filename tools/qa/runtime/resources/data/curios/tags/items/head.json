@@ -1,0 +1,10 @@
+{
+  "replace": false,
+  "values": [
+    "starcrownqa:kindling_ring",
+    "starcrownqa:kindling_override",
+    "starcrownqa:kindling_tag_price",
+    "starcrownqa:kindling_zero",
+    "minecraft:stick"
+  ]
+}

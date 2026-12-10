@@ -132,6 +132,11 @@ public final class MingGuLongHuangwuVfx {
     private record Draw(Part part,Matrix4f matrix,float time,float fieldTime,float distance) {}
 
     @SubscribeEvent public static void render(RenderLevelStageEvent event) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES
+                && event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) return;
+        // The entity renderers submit the shader-pack scene to the pack's own material passes.
+        // Never simultaneously run the main-target volume/fallback path over that scene.
+        if (ShaderPackCompat.active() || ShaderPackCompat.shadowPass()) return;
         if(VfxClientConfig.HUANGWU_MODE.get()==VfxClientConfig.HuangwuMode.LITE){HuangwuLiteRenderer.render(event);return;}
         if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_PARTICLES)return;
         if(VfxClientConfig.HUANGWU_MODE.get()==VfxClientConfig.HuangwuMode.OFF)return;

@@ -68,8 +68,8 @@ public final class EternalReturnVisualQa {
                 requestedRewind=true;mc.setScreen(null);
                 mc.getSingleplayerServer().execute(()->{try {
                     var p=mc.getSingleplayerServer().getPlayerList().getPlayers().get(0);p.invulnerableTime=0;
-                    p.hurt(p.damageSources().generic(),10000);
-                    check(p.isAlive()&&EternalReturn.data(p).getLong("rewind_ready")>EternalReturn.now(p),"production fatal damage triggers rewind mixin");
+                    EternalReturn.data(p).putInt("seeds",12);p.hurt(p.damageSources().generic(),10000);
+                    check(p.isAlive()&&EternalReturn.active(p),"production fatal damage triggers rewind mixin");
                     rewound=true;
                 }catch(Throwable e){fail(e);}});
             }

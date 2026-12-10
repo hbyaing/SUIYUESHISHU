@@ -26,6 +26,7 @@ public final class FateVfx {
     /** Resource apply runs on the render executor; this listener owns and closes its program. */
     public static void reload(net.minecraft.server.packs.resources.ResourceManager resources){
         if(shader!=null)shader.close();shader=null;release();FateOrbBloom.reload(resources);
+        FatePackRetrieval.reload(resources);
         try(VfxRenderState ignored=new VfxRenderState()){
             load(resources);shader=new ShaderInstance(resources,FateItemRenderer.id("fate_retrieval"),FORMAT);
             com.mojang.logging.LogUtils.getLogger().info("Fate retrieval shader and geometry loaded");
@@ -89,7 +90,7 @@ public final class FateVfx {
     }
     /** Use the projected fist from the actual hand camera, including bob, hand FOV and handedness. */
     static void handSurface(float age,float side,float targetX,float targetY,float fistX,float fistY,boolean foreground){
-        if(shader==null||age<80||age>=158)return;
+        if(ShaderPackCompat.active()||shader==null||age<80||age>=158)return;
         if(foreground&&age<111)return;
         var mc=Minecraft.getInstance();
         try(VfxRenderState ignored=new VfxRenderState()){
@@ -107,10 +108,18 @@ public final class FateVfx {
         }
     }
     @SubscribeEvent public static void render(RenderLevelStageEvent event){
-        if(event.getStage()==RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS){FateAnalysisPlacement.begin(event.getPoseStack().last().pose(),event.getCamera().getPosition());return;}
-        boolean worldPass=event.getStage()==RenderLevelStageEvent.Stage.AFTER_PARTICLES;
-        boolean maskPass=event.getStage()==RenderLevelStageEvent.Stage.AFTER_LEVEL;
-        if((!worldPass&&!maskPass)||shader==null||FateClient.CASTS.isEmpty())return;
+        var stage=event.getStage();
+        boolean capture=stage==RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS;
+        boolean worldPass=stage==RenderLevelStageEvent.Stage.AFTER_PARTICLES;
+        boolean maskPass=stage==RenderLevelStageEvent.Stage.AFTER_LEVEL;
+        if((!capture&&!worldPass&&!maskPass)||ShaderPackCompat.shadowPass())return;
+        if(capture){FateAnalysisPlacement.begin(event.getPoseStack().last().pose(),event.getCamera().getPosition());return;}
+        if(ShaderPackCompat.active()){
+            if(worldPass)FatePackRetrieval.world(event);
+            if(maskPass)FateAnalysisPlacement.end();
+            return;
+        }
+        if(shader==null||FateClient.CASTS.isEmpty())return;
         var mc=Minecraft.getInstance();if(mc.level==null)return;
         Vec3 camera=event.getCamera().getPosition();float partial=event.getPartialTick();
         try(VfxRenderState ignored=new VfxRenderState()){

@@ -5,6 +5,8 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
+import dev.starcrown.StarcrownDoll;
+import net.minecraft.world.phys.Vec3;
 import java.io.IOException;
 import java.util.Random;
 import java.util.function.Function;
@@ -56,6 +58,18 @@ public final class EaChargeShader extends RenderType {
 
     public static VertexConsumer runes(MultiBufferSource buffers, ResourceLocation originalGlow) {
         return buffers.getBuffer(RUNES.apply(originalGlow));
+    }
+
+    private static final RenderType[] PACK_RUNES = java.util.stream.IntStream.range(0,4)
+            .mapToObj(i -> RenderType.entityTranslucentEmissive(new ResourceLocation(
+                    StarcrownDoll.ID,"textures/weapon_pack/rune_"+i+".png")))
+            .toArray(RenderType[]::new);
+
+    private static final ResourceLocation AUTHORED_GLOW=new ResourceLocation(StarcrownDoll.ID,"textures/fate/ea_lame_glow.png");
+    public static VertexConsumer packRunes(MultiBufferSource buffers, ResourceLocation glow, float age) {
+        if(!AUTHORED_GLOW.equals(glow))return buffers.getBuffer(RenderType.eyes(glow));
+        int step=Math.round(3*Mth.clamp(age/10f,0,1));
+        return buffers.getBuffer(PACK_RUNES[step]);
     }
 
     /** The rune layer uses the otherwise unused lightmap U coordinate for the widening of the original glyphs. */
@@ -140,7 +154,7 @@ public final class EaChargeShader extends RenderType {
             return nodes;
         }
 
-        public void draw(PoseStack pose, MultiBufferSource buffers, float age) {
+        public void draw(PoseStack pose, MultiBufferSource buffers, float age, boolean pack) {
             float strength = Mth.clamp((age - 10f) / 14f, 0, 1);
             for (int lane = 0; lane < paths.length; lane++) {
                 float time = age - 10 - section * 2.25f - lane * 3.1f;
@@ -153,14 +167,38 @@ public final class EaChargeShader extends RenderType {
                 float envelope = Mth.clamp(phase / .9f, 0, 1) * Mth.clamp((life - phase) / 1.5f, 0, 1);
                 float restrike = 1 - .46f * (1 - Mth.clamp(Math.abs(phase - 3.1f) / .85f, 0, 1));
                 Discharge flash = paths[lane][pulse % paths[lane].length];
-                VertexConsumer out = buffers.getBuffer(ARCS);
+                VertexConsumer out = buffers.getBuffer(pack ? WeaponPackGeometry.EMISSIVE : ARCS);
                 float scale = pose.last().pose().getColumn(0, new org.joml.Vector4f()).length();
                 float width = halfWidth * scale * (lane == 0 ? 1 : .80f);
-                stroke(out, pose.last(), flash.trunk(), width, strength * envelope * restrike);
+                var inverse = pack ? WeaponPackGeometry.inverseView(pose.last()) : null;
+                if (pack) packStroke(out, pose.last(), flash.trunk(), width, strength * envelope * restrike, inverse);
+                else stroke(out, pose.last(), flash.trunk(), width, strength * envelope * restrike);
                 if (phase > 1.1f && phase < life - 1.1f && (pulse + lane + section) % 3 != 1) {
                     float flick = Mth.clamp(Math.min(phase - 1.1f, life - 1.1f - phase), 0, 1);
-                    stroke(out, pose.last(), flash.fork(), width * .50f, strength * envelope * flick * .75f);
+                    if (pack) packStroke(out, pose.last(), flash.fork(), width*.50f, strength*envelope*flick*.75f,inverse);
+                    else stroke(out, pose.last(), flash.fork(), width * .50f, strength * envelope * flick * .75f);
                 }
+            }
+        }
+
+        private static void packStroke(VertexConsumer out,PoseStack.Pose pose,Node[] nodes,float width,float alpha,
+                                       org.joml.Matrix4f inverse) {
+            Vec3 eye=WeaponPackGeometry.eye(inverse);
+            double scale=WeaponPackGeometry.direction(inverse,1,0,0).length();
+            Vec3 previous=null, previousSide=null;
+            for (Node node : nodes) {
+                Vector3f p=node.position(),t=node.tangent();
+                Vec3 point=new Vec3(p.x,p.y,p.z), direction=new Vec3(t.x,t.y,t.z);
+                Vec3 side=direction.cross(eye.subtract(point));
+                if(side.lengthSqr()<1e-8)side=direction.cross(WeaponPackGeometry.direction(inverse,0,1,0));
+                side=side.normalize().scale(width*scale*node.taper());
+                if(previous!=null) {
+                    // True pink core over a wider crimson channel; neither uses degenerate quads.
+                    WeaponPackGeometry.stroke(out,pose,previous,point,previousSide,side,0xFE103F,alpha*.55f,alpha*.55f);
+                    WeaponPackGeometry.stroke(out,pose,previous,point,previousSide.scale(.32),
+                            side.scale(.32),0xFFBCCC,alpha*.90f,alpha*.90f);
+                }
+                previous=point;previousSide=side;
             }
         }
 

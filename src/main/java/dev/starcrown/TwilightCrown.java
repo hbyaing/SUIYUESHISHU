@@ -37,7 +37,7 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = StarcrownDoll.ID)
 public final class TwilightCrown {
     static final String ROOT = "starcrown_twilight";
-    private static final String LEASE = "starcrown_twilight_flight";
+    static final String LEASE = "starcrown_twilight_flight";
     private static final String RESCUE_READY = "starcrown_twilight_rescue_ready";
     private static final String RESCUE_GRACE = "starcrown_twilight_rescue_grace";
     private static final int RESCUE_COOLDOWN = 180 * 20;
@@ -110,17 +110,9 @@ public final class TwilightCrown {
 
     static void update(ServerPlayer player, boolean enabled) {
         var persistent = player.getPersistentData();
-        var abilities = player.getAbilities();
+        CreativeFlightLease.update(player,CreativeFlightLease.Source.TWILIGHT,enabled);
         if (enabled) {
-            if (!persistent.contains(LEASE)) {
-                var lease = new CompoundTag();
-                lease.putBoolean("mayfly_before", abilities.mayfly);
-                persistent.put(LEASE, lease);
-            }
-            if (!abilities.mayfly) {
-                abilities.mayfly = true;
-                player.onUpdateAbilities();
-            }
+            if (!persistent.contains(LEASE)) persistent.put(LEASE,new CompoundTag());
             DivineWill.vision(player, persistent.getCompound(LEASE), now(player.serverLevel()),
                     !settings(player).getBoolean("night_off"));
             if (domain(player)) {
@@ -135,11 +127,6 @@ public final class TwilightCrown {
             if (persistent.contains(LEASE)) {
                 var lease = persistent.getCompound(LEASE);
                 DivineWill.vision(player, lease, now(player.serverLevel()), false);
-                if (!player.isCreative() && !player.isSpectator() && !lease.getBoolean("mayfly_before")) {
-                    abilities.mayfly = false;
-                    abilities.flying = false;
-                    player.onUpdateAbilities();
-                }
                 persistent.remove(LEASE);
             }
         }

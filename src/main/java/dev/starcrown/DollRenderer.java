@@ -5,6 +5,7 @@ import net.minecraft.client.renderer.*;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.blockentity.*;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.client.event.ModelEvent;
@@ -35,7 +36,7 @@ public class DollRenderer implements BlockEntityRenderer<StarcrownDoll.DollEntit
  double t=(be.getLevel().getGameTime()+partial)/20.;p.pushPose();p.translate(.5,0,.5);
  if(be.isPlaying())DanceVisuals.animate(p,be.getLevel().getGameTime()+partial);
  p.pushPose();p.translate(-.5,0,-.5);renderBody(be.getBlockState(),p,buffers,light,overlay);p.popPose();
- p.mulPose(Axis.YP.rotationDegrees(180-be.getBlockState().getValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING).toYRot()));renderEffects(t,p,buffers,!StarcrownDoll.isYule(be.getBlockState()));p.popPose();}
+ p.mulPose(Axis.YP.rotationDegrees(180-be.getBlockState().getValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING).toYRot()));renderEffects(t,p,buffers,!StarcrownDoll.isYule(be.getBlockState()),light,false);p.popPose();}
  public static void renderBody(net.minecraft.world.level.block.state.BlockState state,PoseStack pose,MultiBufferSource buffers,int light,int overlay){renderBody(state,pose,buffers,light,overlay,0);}
  public static void renderBody(net.minecraft.world.level.block.state.BlockState state,PoseStack pose,MultiBufferSource buffers,int light,int overlay,float raised){
   renderBody(state,pose,buffers,light,overlay,raised,null);
@@ -52,11 +53,14 @@ public class DollRenderer implements BlockEntityRenderer<StarcrownDoll.DollEntit
   int frame=skin==null?blinkFrame(ticks):0;
   pose.pushPose();pose.translate(.5,0,.5);
   pose.mulPose(Axis.YP.rotationDegrees(180-state.getValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING).toYRot()));pose.translate(-.5,0,-.5);
-  part("body",state,pose,buffers,light,overlay,skin);
   boolean holdingFish=StarcrownDoll.isYule(state);
+  // These are baked block models, but the vertices are submitted by item, entity and block entity renderers.
+  // With a shader pack they must enter the appropriate entity pass, not Sodium/terrain's chunk format.
+  RenderType layer=skin!=null?null:partLayer(holdingFish,!inventory&&ShaderPackCompat.worldGeometry());
+  part("body",state,pose,buffers,light,overlay,skin,layer);
   pose.pushPose();if(holdingFish){pose.translate(.5,9./16,10./16);pose.mulPose(Axis.YP.rotationDegrees((float)(Math.sin(ticks*.03)*1.4324)));pose.mulPose(Axis.XP.rotationDegrees(-6));pose.mulPose(Axis.ZP.rotationDegrees(-7));pose.translate(-.5,-9./16,-10./16);}else DollAnimation.headMotion(pose,ticks,.5,9./16,10./16);
-  part(frame==0?"head":frame==1?"head_half":"head_closed",state,pose,buffers,light,overlay,skin);
-  if(skin==null&&!holdingFish)part("head_detail",state,pose,buffers,light,overlay,null);
+  part(frame==0?"head":frame==1?"head_half":"head_closed",state,pose,buffers,light,overlay,skin,layer);
+  if(skin==null&&!holdingFish)part("head_detail",state,pose,buffers,light,overlay,null,layer);
   pose.popPose();
   pose.pushPose();
   if(holdingFish){pose.translate(0,Math.sin(ticks*.09)*.004,0);pose.translate(.5,9./16,10./16);pose.mulPose(Axis.XP.rotationDegrees(35*raised));pose.translate(-.5,-9./16,-10./16);}
@@ -66,22 +70,32 @@ public class DollRenderer implements BlockEntityRenderer<StarcrownDoll.DollEntit
    if(holdingFish){pose.mulPose(Axis.ZP.rotationDegrees(right?28:-28));pose.mulPose(Axis.XP.rotationDegrees(50));}
    else pose.mulPose(Axis.ZP.rotationDegrees((right?-135:135)*raised));
    pose.translate(-x,-9./16,-10./16);
-   part(right?"right_arm":"left_arm",state,pose,buffers,light,overlay,skin);pose.popPose();
+   part(right?"right_arm":"left_arm",state,pose,buffers,light,overlay,skin,layer);pose.popPose();
   }
   if(holdingFish){pose.pushPose();YuleFishVisual.render(pose,buffers,light,overlay,inventory);pose.popPose();}
   pose.popPose();
   pose.popPose();
  }
- private static void part(String name,net.minecraft.world.level.block.state.BlockState state,PoseStack pose,MultiBufferSource buffers,int light,int overlay,SelfDollRenderer.Skin skin){
+ private static RenderType partLayer(boolean translucent,boolean shaderWorld){
+  if(shaderWorld)return translucent?RenderType.entityTranslucent(InventoryMenu.BLOCK_ATLAS):RenderType.entityCutoutNoCull(InventoryMenu.BLOCK_ATLAS);
+  return translucent?RenderType.translucent():RenderType.cutout();
+ }
+ private static void part(String name,net.minecraft.world.level.block.state.BlockState state,PoseStack pose,MultiBufferSource buffers,int light,int overlay,SelfDollRenderer.Skin skin,RenderType layer){
   if(skin!=null){SelfDollRenderer.renderPart(name,skin,pose,buffers,light,overlay);return;}
   var mc=net.minecraft.client.Minecraft.getInstance();boolean yule=StarcrownDoll.isYule(state);var model=mc.getModelManager().getModel(new ResourceLocation(StarcrownDoll.ID,"block/"+(yule?"yule":"doll")+"_part_"+name));
-  mc.getBlockRenderer().getModelRenderer().renderModel(pose.last(),buffers.getBuffer(yule?RenderType.translucent():RenderType.cutout()),state,model,1,1,1,light,overlay);
+  mc.getBlockRenderer().getModelRenderer().renderModel(pose.last(),buffers.getBuffer(layer),state,model,1,1,1,light,overlay);
  }
  public static void renderEffects(double t,PoseStack p,MultiBufferSource buffers){renderEffects(t,p,buffers,true);}
  public static void renderEffects(double t,PoseStack p,MultiBufferSource buffers,boolean crown){
+  renderEffects(t,p,buffers,crown,LightTexture.FULL_BRIGHT,false);
+ }
+ static void renderEffects(double t,PoseStack p,MultiBufferSource buffers,boolean crown,int light,boolean inventory){
  if(!crown)return;
  p.pushPose();DollAnimation.headMotion(p,t*20,0,9./16,.125);
- if(crown)CrownMesh.render(p,buffers);
+ boolean shadow=ShaderPackCompat.shadowPass();
+ CrownMesh.render(p,buffers,!inventory&&(shadow||ShaderPackCompat.worldGeometry())?light:LightTexture.FULL_BRIGHT);
+ // Only physical crown metal and stones belong to the shadow pass; the aura has no silhouette.
+ if(shadow){p.popPose();return;}
  VertexConsumer v=buffers.getBuffer(RenderType.entityTranslucentEmissive(TEX));
  for(int k=0;k<2;k++)for(int i=0;i<128;i++){
  double a=i*Math.PI/64+t*(k==0?.18:-.13),b=a+Math.PI/64,r=.36+k*.045;

@@ -209,7 +209,7 @@ public final class EaClient {
     }
 
     @SubscribeEvent public static void render(RenderLevelStageEvent event){
-        if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_PARTICLES||lastLevel==null
+        if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_PARTICLES||dev.starcrown.ShaderPackCompat.shadowPass()||lastLevel==null
                 ||Minecraft.getInstance().level!=lastLevel)return;
         var frames=new ArrayList<EaFrame>();
         double time=lastLevel.getGameTime()+event.getPartialTick();

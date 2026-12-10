@@ -1,7 +1,6 @@
 package dev.starcrownqa;
 
 import dev.starcrown.*;
-import com.mojang.blaze3d.vertex.PoseStack;
 import java.nio.file.*;
 import java.util.ArrayList;
 import net.minecraft.client.*;
@@ -18,7 +17,6 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
-import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import top.theillusivec4.curios.api.CuriosApi;
 
@@ -40,14 +38,7 @@ public final class EternalHaloFloatQa {
     }
     private static void setupPoseAudit() {
         var mc=Minecraft.getInstance();var model=new PlayerModel<AbstractClientPlayer>(mc.getEntityModels().bakeLayer(ModelLayers.PLAYER),false);
-        var a=new PoseStack();EternalHaloRenderer.wornPose(model,a,100);
-        model.head.xRot=.9f;model.head.yRot=1.2f;model.head.zRot=.4f;
-        var b=new PoseStack();EternalHaloRenderer.wornPose(model,b,100);
-        check(a.last().pose().equals(b.last().pose(),1e-7f),"actual worn transform ignores all three head rotations");
-        check(Math.abs(EternalHaloRenderer.WORN_SCALE/0.72f-2.083333)<.001,"worn halo enlarged 2.08 times");
-        check(EternalHaloRenderer.BACK_OFFSET>.6f,"halo placed behind torso with free air gap");
-        model.body.yRot=.3f;var c=new PoseStack();EternalHaloRenderer.wornPose(model,c,100);
-        check(!a.last().pose().equals(c.last().pose(),1e-4f),"torso motion still carries the floating halo");
+        EternalHaloPoseAudit.verify(model,EternalHaloFloatQa::check);
     }
     private static void camera(double x,double z,float yaw) {
         var mc=Minecraft.getInstance();if(camera==null)camera=new ArmorStand(EntityType.ARMOR_STAND,mc.level);
@@ -147,7 +138,7 @@ public final class EternalHaloFloatQa {
                 case 12 -> {mc.options.hideGui=false;EternalHaloBloom.release();check(!EternalHaloBloom.allocated(),"bloom targets released");serverStage(()->mc.getSingleplayerServer().getPlayerList().getPlayers().get(0).setInvisible(false));}
                 default -> {
                     check(EternalHaloBloom.composites()>previousComposites,"bloom recreated after target release");
-                    finished=true;log("COMPLETE floating body halo, head independence, bloom, occlusion, reload, resize and visibility");mc.stop();
+                    finished=true;log("COMPLETE floating body halo, ring follows head; wings follow torso, bloom, occlusion, reload, resize and visibility");mc.stop();
                 }
             }
             previousComposites=EternalHaloBloom.composites();

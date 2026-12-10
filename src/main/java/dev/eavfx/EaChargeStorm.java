@@ -3,6 +3,8 @@ package dev.eavfx;
 import com.mojang.blaze3d.vertex.*;
 import com.mojang.logging.LogUtils;
 import java.io.IOException;
+import dev.starcrown.ShaderPackCompat;
+import dev.starcrown.StarcrownDoll;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
@@ -18,6 +20,8 @@ public final class EaChargeStorm extends RenderType {
     private static final double TAU=Math.PI*2;
     private static final float WIND=0, ORBIT=.45f, LIGHTNING=.75f, FLARE=1;
     private static ShaderInstance shader;
+    private static final ResourceLocation PACK_TEXTURE = new ResourceLocation(StarcrownDoll.ID, "textures/weapon_pack/storm.png");
+    private static final RenderType PACK = RenderType.entityTranslucentEmissive(PACK_TEXTURE);
     private static final MultiBufferSource.BufferSource WORLD=MultiBufferSource.immediate(new BufferBuilder(131072));
     private static final RenderType TYPE=create("ea_charge_storm",DefaultVertexFormat.POSITION_COLOR_TEX,
             VertexFormat.Mode.QUADS,131072,false,true,CompositeState.builder()
@@ -49,8 +53,10 @@ public final class EaChargeStorm extends RenderType {
     }
 
     public static void tip(PoseStack pose,MultiBufferSource buffers,float x,float y,float z,float tick,float age){
-        if(shader==null||age<23)return;
-        var out=buffers.getBuffer(TYPE);
+        if(age<23||ShaderPackCompat.shadowPass())return;
+        boolean pack=ShaderPackCompat.active();
+        if(!pack&&shader==null)return;
+        var out=buffers.getBuffer(pack?PACK:TYPE);
         float orbit=rise(23,40,age)*(1-rise(64,102,age));
         if(orbit>.005f){
             Vec3 center=new Vec3(x,y,z);
@@ -68,10 +74,10 @@ public final class EaChargeStorm extends RenderType {
                     Vec3 first=a.scale(Math.cos(phase+u*TAU*.94)).add(b.scale(.76*Math.sin(phase+u*TAU*.94)));
                     Vec3 second=a.scale(Math.cos(phase+v*TAU*.94)).add(b.scale(.76*Math.sin(phase+v*TAU*.94)));
                     float thickness=(float)(.012+.045*size);
-                    vertex(out,pose,center.add(first.scale(size-thickness)),u,0,0,ring*.3f,ORBIT,orbit);
-                    vertex(out,pose,center.add(second.scale(size-thickness)),v,0,0,ring*.3f,ORBIT,orbit);
-                    vertex(out,pose,center.add(second.scale(size+thickness)),v,1,0,ring*.3f,ORBIT,orbit);
-                    vertex(out,pose,center.add(first.scale(size+thickness)),u,1,0,ring*.3f,ORBIT,orbit);
+                    vertex(out,pose,center.add(first.scale(size-thickness)),u,0,0,ring*.3f,ORBIT,orbit,pack,tick);
+                    vertex(out,pose,center.add(second.scale(size-thickness)),v,0,0,ring*.3f,ORBIT,orbit,pack,tick);
+                    vertex(out,pose,center.add(second.scale(size+thickness)),v,1,0,ring*.3f,ORBIT,orbit,pack,tick);
+                    vertex(out,pose,center.add(first.scale(size+thickness)),u,1,0,ring*.3f,ORBIT,orbit,pack,tick);
                 }
             }
         }
@@ -83,15 +89,24 @@ public final class EaChargeStorm extends RenderType {
         float width=size*displayScale,height=width*.52f;
         Vec3 point=new Vec3(x,y,z);
         float alpha=.50f+.50f*ignition;
-        vertex(out,pose,point,-width,-height,0,0,FLARE,alpha);
-        vertex(out,pose,point,width,-height,0,0,FLARE,alpha);
-        vertex(out,pose,point,width,height,0,0,FLARE,alpha);
-        vertex(out,pose,point,-width,height,0,0,FLARE,alpha);
+        if(pack) {
+            var inverse=WeaponPackGeometry.inverseView(pose.last());
+            Vec3 horizontal=WeaponPackGeometry.direction(inverse,width,0,0);
+            Vec3 vertical=WeaponPackGeometry.direction(inverse,0,height,0);
+            WeaponPackGeometry.quad(out,pose.last(),point,horizontal,vertical,.5f+.5f/512,.5f+.5f/512,
+                    1-.5f/512,1-.5f/512,0xFFFFFF,alpha);
+        } else {
+            vertex(out,pose,point,-width,-height,0,0,FLARE,alpha,false,tick);
+            vertex(out,pose,point,width,-height,0,0,FLARE,alpha,false,tick);
+            vertex(out,pose,point,width,height,0,0,FLARE,alpha,false,tick);
+            vertex(out,pose,point,-width,height,0,0,FLARE,alpha,false,tick);
+        }
     }
 
     static void world(RenderLevelStageEvent event,LivingEntity owner,float tick,float age,long seed){
         float strength=rise(55,155,age);
-        if(shader==null||strength<=0)return;
+        boolean pack=ShaderPackCompat.active();
+        if((!pack&&shader==null)||strength<=0)return;
         Vec3 eye=event.getCamera().getPosition();
         Vec3 position=owner.getPosition(event.getPartialTick());
         if(eye.distanceToSqr(position)>160*160)return;
@@ -101,7 +116,8 @@ public final class EaChargeStorm extends RenderType {
             Vec3 relative=position.subtract(eye);
             pose.translate(relative.x,relative.y,relative.z);
             Vec3 localEye=eye.subtract(position);
-            var out=WORLD.getBuffer(TYPE);
+            RenderType layerType=pack?PACK:TYPE;
+            var out=WORLD.getBuffer(layerType);
             double yaw=(seed&1023)*TAU/1024;
             float swell=rise(65,260,age),late=rise(270,470,age);
             // Each sweep is a torn crescent. Its upper lip flares outward, leaving an open central cavity.
@@ -112,14 +128,14 @@ public final class EaChargeStorm extends RenderType {
                 double height=.72+layer*4.9;
                 double width=(.44+layer*.65)*(.65+.35*swell);
                 float warmth=(float)(late*(1-layer)*.95+.07*Math.sin(band*3.4)+.13);
-                sweep(out,pose,angle,radius,height,width,layer,band,warmth,strength);
+                sweep(out,pose,angle,radius,height,width,layer,band,warmth,strength,pack,tick);
             }
             float crossing=rise(91,223,age);
             if(crossing>0){
                 for(int wing=0;wing<2;wing++){
                     double angle=yaw+wing*2.7+tick*.024;
                     sweep(out,pose,angle,3.7+wing*.88,3.0+wing*.72,.73+.15*wing,
-                            .6,14+wing,.20f+late*.36f,strength*crossing);
+                            .6,14+wing,.20f+late*.36f,strength*crossing,pack,tick);
                 }
             }
             float eyeStrength=rise(126,276,age);
@@ -127,16 +143,16 @@ public final class EaChargeStorm extends RenderType {
                 for(int inner=0;inner<3;inner++){
                     double angle=yaw+tick*.046+inner*2.15;
                     sweep(out,pose,angle,1.44+inner*.68,3.50+inner*.19,.24+inner*.08,
-                            .32,10+inner,.73f+.27f*late,strength*eyeStrength);
+                            .32,10+inner,.73f+.27f*late,strength*eyeStrength,pack,tick);
                 }
             }
-            worldLightning(out,pose,localEye,tick,age,seed,strength);
-            WORLD.endBatch(TYPE);
+            worldLightning(out,pose,localEye,tick,age,seed,strength,pack);
+            WORLD.endBatch(layerType);
         }finally{pose.popPose();}
     }
 
     private static void sweep(VertexConsumer out,PoseStack pose,double start,double radius,double height,
-                              double width,double layer,int index,float warmth,float alpha){
+                              double width,double layer,int index,float warmth,float alpha,boolean pack,float tick){
         final int steps=32;
         boolean crossing=index>=14;
         boolean eye=index>=10&&!crossing;
@@ -156,16 +172,16 @@ public final class EaChargeStorm extends RenderType {
                 float v=(i-1)/(float)steps;
                 float shift=(index*.233f)%1;
                 float material=eye?.18f:WIND;
-                vertex(out,pose,lastBottom,v,0,warmth,shift,material,alpha);
-                vertex(out,pose,bottom,u,0,warmth,shift,material,alpha);
-                vertex(out,pose,top,u,1,warmth,shift,material,alpha);
-                vertex(out,pose,lastTop,v,1,warmth,shift,material,alpha);
+                vertex(out,pose,lastBottom,v,0,warmth,shift,material,alpha,pack,tick);
+                vertex(out,pose,bottom,u,0,warmth,shift,material,alpha,pack,tick);
+                vertex(out,pose,top,u,1,warmth,shift,material,alpha,pack,tick);
+                vertex(out,pose,lastTop,v,1,warmth,shift,material,alpha,pack,tick);
             }
             lastTop=top;lastBottom=bottom;
         }
     }
 
-    private static void worldLightning(VertexConsumer out,PoseStack pose,Vec3 eye,float tick,float age,long seed,float strength){
+    private static void worldLightning(VertexConsumer out,PoseStack pose,Vec3 eye,float tick,float age,long seed,float strength,boolean pack){
         float gate=rise(96,143,age)*strength;
         if(gate<=0)return;
         // Stable vertices during each flash, with a short, weaker return stroke along the same path.
@@ -187,12 +203,12 @@ public final class EaChargeStorm extends RenderType {
                 double edge=Math.sin(Math.PI*u);
                 Vec3 point=top.lerp(bottom,u).add(tangent.scale((random(key+i*17)-.5)*1.25*edge))
                         .add(radial.scale((random(key+i*29)-.5)*.89*edge));
-                boltSegment(out,pose,eye,previous,point,.115f*(1-(float)u*.45f),gate*pulse);
+                boltSegment(out,pose,eye,previous,point,.115f*(1-(float)u*.45f),gate*pulse,pack,tick);
                 if(i==4||i==6){
                     Vec3 fork=point.add(tangent.scale(i==4?.52:-.4)).add(0,-.34,.12);
-                    boltSegment(out,pose,eye,point,fork,.058f,gate*pulse*.86f);
+                    boltSegment(out,pose,eye,point,fork,.058f,gate*pulse*.86f,pack,tick);
                     boltSegment(out,pose,eye,fork,fork.add(radial.scale(.21)).add(0,-.58,0),
-                            .036f,gate*pulse*.72f);
+                            .036f,gate*pulse*.72f,pack,tick);
                 }
                 previous=point;
             }
@@ -205,16 +221,35 @@ public final class EaChargeStorm extends RenderType {
         return ((key^(key>>>31))>>>11)*0x1.0p-53;
     }
 
-    private static void boltSegment(VertexConsumer out,PoseStack pose,Vec3 eye,Vec3 a,Vec3 b,float width,float alpha){
-        Vec3 side=b.subtract(a).cross(eye.subtract(a)).normalize().scale(width);
-        vertex(out,pose,a.subtract(side),0,0,0,0,LIGHTNING,alpha);
-        vertex(out,pose,b.subtract(side),1,0,0,0,LIGHTNING,alpha);
-        vertex(out,pose,b.add(side),1,1,0,0,LIGHTNING,alpha);
-        vertex(out,pose,a.add(side),0,1,0,0,LIGHTNING,alpha);
+    private static void boltSegment(VertexConsumer out,PoseStack pose,Vec3 eye,Vec3 a,Vec3 b,float width,float alpha,boolean pack,float tick){
+        Vec3 side=b.subtract(a).cross(eye.subtract(a)).normalize();
+        if(pack&&side.lengthSqr()<1e-8)side=b.subtract(a).cross(WeaponPackGeometry.FRONT).normalize();
+        side=side.scale(width);
+        vertex(out,pose,a.subtract(side),0,0,0,0,LIGHTNING,alpha,pack,tick);
+        vertex(out,pose,b.subtract(side),1,0,0,0,LIGHTNING,alpha,pack,tick);
+        vertex(out,pose,b.add(side),1,1,0,0,LIGHTNING,alpha,pack,tick);
+        vertex(out,pose,a.add(side),0,1,0,0,LIGHTNING,alpha,pack,tick);
     }
 
     private static void vertex(VertexConsumer out,PoseStack pose,Vec3 p,float u,float v,float warm,float seed,
-                               float material,float alpha){
+                               float material,float alpha,boolean pack,float tick){
+        if(pack) {
+            int tile=material>.6f?2:material>.3f?1:0;
+            float r=1,g=1,b=1;
+            if(tile==0){
+                // The shifting blue-grey outer sheets heat to rose while the eye is always warm.
+                float heat=material>.1f? .95f : rise(.15f,.96f,warm);
+                float drift=.64f+.22f*Mth.sin(tick*.14f+u*13+seed*18)+.14f*Mth.sin(tick*.32f-u*31);
+                r=Mth.lerp(heat,.15f+.48f*drift,.52f+.47f*drift);
+                g=Mth.lerp(heat,.19f+.47f*drift,.035f+.34f*drift);
+                b=Mth.lerp(heat,.36f+.54f*drift,.25f+.36f*drift);
+                alpha*=.70f+.32f*drift;
+            }
+            float tu=((tile&1)*256 + .5f + 255*u)/512;
+            float tv=((tile>>1)*256 + .5f + 255*(1-v))/512;
+            WeaponPackGeometry.put(out,pose.last(),p,WeaponPackGeometry.FRONT,tu,tv,r,g,b,alpha);
+            return;
+        }
         out.vertex(pose.last().pose(),(float)p.x,(float)p.y,(float)p.z)
                 .color(Mth.clamp(warm,0,1),seed,material,alpha).uv(u,v).endVertex();
     }

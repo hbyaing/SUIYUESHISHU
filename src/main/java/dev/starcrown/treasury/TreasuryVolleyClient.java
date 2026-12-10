@@ -1,5 +1,7 @@
 package dev.starcrown.treasury;
 
+import dev.eavfx.WeaponPackGeometry;
+import dev.starcrown.ShaderPackCompat;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -186,7 +188,8 @@ public final class TreasuryVolleyClient {
     @SubscribeEvent(priority=EventPriority.LOWEST)
     public static void render(RenderLevelStageEvent event){
         if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES || ACTIVE.isEmpty()
-                || world==null || world!=Minecraft.getInstance().level)return;
+                || world==null || world!=Minecraft.getInstance().level || ShaderPackCompat.shadowPass())return;
+        boolean pack=ShaderPackCompat.active();
         Vec3 eye=event.getCamera().getPosition();
         double now=(double)world.getGameTime()+event.getPartialTick(), flightTime=now-2;
         PoseStack matrices=event.getPoseStack();
@@ -252,11 +255,11 @@ public final class TreasuryVolleyClient {
                     boolean keepsWake=!dense || shot.styleIndex%3==0;
                     if(wakeBudget>0 && hiltClearance>.03 && (keepsWake || launchFade>.02)){
                         wake(matrices.last().pose(),eye,shot,motion,flightTime,launchFade,
-                                keepsWake?1:launchFade,dense,hiltClearance);
+                                keepsWake?1:launchFade,dense,hiltClearance,pack);
                         wakeBudget--;
                     }
                     if(flareBudget>0 && hiltClearance>.65 && launchFade>.02 && local.lengthSqr()<64*64){
-                        launchGlints(matrices.last().pose(),local,axis,shot,launchFade,dense);
+                        launchGlints(matrices.last().pose(),local,axis,shot,launchFade,dense,pack);
                         flareBudget--;
                     }
                 }
@@ -269,7 +272,7 @@ public final class TreasuryVolleyClient {
 
     /** Sample the actual hilt trajectory, clipping by distance even during a sharp homing turn. */
     private static void wake(Matrix4f matrix,Vec3 eye,ShotView shot,Motion motion,double tick,
-                             double launchFade,double visibility,boolean dense,double hiltClearance){
+                             double launchFade,double visibility,boolean dense,double hiltClearance,boolean pack){
         double speed=motion.velocity().length();
         if(speed<.05 || tick<=shot.launchTick-1)return;
         double acceleration=smooth((speed-1.25)/1.95);
@@ -277,7 +280,7 @@ public final class TreasuryVolleyClient {
         double halfWidth=.021-.005*acceleration+.017*launchFade;
         double opacity=visibility*(dense?.72:1);
         int segments=dense?2:3;
-        VertexConsumer out=buffers.getBuffer(RenderType.lightning());
+        VertexConsumer out=buffers.getBuffer(pack?WeaponPackGeometry.EMISSIVE:RenderType.lightning());
         Vec3 a=motion.position().subtract(motion.velocity().normalize().scale(shot.length)).subtract(eye);
         double walked=0;
         for(int i=1;i<=segments;i++){
@@ -297,10 +300,10 @@ public final class TreasuryVolleyClient {
             Vec3 side=a.subtract(b).cross(a).normalize();
             if(side.lengthSqr()>.5){
                 stroke(out,matrix,a,b,side,halfWidth*front,halfWidth*back,255,170,55,
-                        (int)(100*opacity*front),(int)(90*opacity*back));
+                        (int)(100*opacity*front),(int)(90*opacity*back),pack);
                 if(!dense || shot.styleIndex%6==0){
                     stroke(out,matrix,a,b,side,halfWidth*.32*front,halfWidth*.32*back,255,239,171,
-                            (int)((135+40*launchFade)*opacity*front),(int)(110*opacity*back));
+                            (int)((135+40*launchFade)*opacity*front),(int)(110*opacity*back),pack);
                 }
             }
             a=b;
@@ -309,8 +312,8 @@ public final class TreasuryVolleyClient {
     }
 
     /** Short gold filings peel away from the departing hilt during the launch pulse. */
-    private static void launchGlints(Matrix4f matrix,Vec3 tip,Vec3 axis,ShotView shot,double fade,boolean dense){
-        VertexConsumer out=buffers.getBuffer(RenderType.lightning());
+    private static void launchGlints(Matrix4f matrix,Vec3 tip,Vec3 axis,ShotView shot,double fade,boolean dense,boolean pack){
+        VertexConsumer out=buffers.getBuffer(pack?WeaponPackGeometry.EMISSIVE:RenderType.lightning());
         Vec3 hilt=tip.subtract(axis.scale(shot.length));
         Vec3 side=(Math.abs(axis.y)<.95?UP:new Vec3(1,0,0)).cross(axis).normalize();
         Vec3 up=axis.cross(side);
@@ -321,13 +324,22 @@ public final class TreasuryVolleyClient {
             Vec3 a=hilt.add(radial.scale(.04+.07*(1-fade)));
             Vec3 b=hilt.subtract(axis.scale(.24+.33*(1-fade))).add(radial.scale(.12+.18*(1-fade)));
             Vec3 width=a.subtract(b).cross(a).normalize();
-            stroke(out,matrix,a,b,width,.023*fade,0,255,226,138,(int)(200*fade),0);
+            stroke(out,matrix,a,b,width,.023*fade,0,255,226,138,(int)(200*fade),0,pack);
         }
     }
 
     private static void stroke(VertexConsumer out,Matrix4f matrix,Vec3 a,Vec3 b,Vec3 side,
-                               double widthA,double widthB,int red,int green,int blue,int alphaA,int alphaB){
+                               double widthA,double widthB,int red,int green,int blue,int alphaA,int alphaB,boolean pack){
         Vec3 wa=side.scale(widthA),wb=side.scale(widthB);
+        if(pack) {
+            Vec3 normal=b.subtract(a).cross(side).normalize();
+            float r=red/255f,g=green/255f,c=blue/255f;
+            WeaponPackGeometry.put(out,matrix,a.add(wa),normal,.5f,.5f,r,g,c,alphaA/255f);
+            WeaponPackGeometry.put(out,matrix,b.add(wb),normal,.5f,.5f,r,g,c,alphaB/255f);
+            WeaponPackGeometry.put(out,matrix,b.subtract(wb),normal,.5f,.5f,r,g,c,alphaB/255f);
+            WeaponPackGeometry.put(out,matrix,a.subtract(wa),normal,.5f,.5f,r,g,c,alphaA/255f);
+            return;
+        }
         ribbonVertex(out,matrix,a.add(wa),red,green,blue,alphaA);
         ribbonVertex(out,matrix,b.add(wb),red,green,blue,alphaB);
         ribbonVertex(out,matrix,b.subtract(wb),red,green,blue,alphaB);

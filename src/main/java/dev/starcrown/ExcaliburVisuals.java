@@ -20,6 +20,7 @@ import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.joml.Matrix4f;
+import org.joml.Matrix3f;
 import org.joml.Vector3f;
 
 import java.util.ArrayDeque;
@@ -36,6 +37,8 @@ public final class ExcaliburVisuals {
     private static final double TAU = Math.PI * 2;
     private static final ResourceLocation ATLAS = new ResourceLocation(StarcrownDoll.ID, "textures/effect/excalibur.png");
     private static final RenderType MATERIAL = RenderType.entityTranslucentEmissive(ATLAS);
+    // Native entity translucency keeps the active pack's G-buffer, depth and blend policy.
+    private static final RenderType PACK_MATERIAL = RenderType.entityTranslucent(ATLAS, false);
     private static final RenderType WORLD_LIGHT = ExcaliburWorldLight.material(ATLAS);
     static final RenderType GROUND_RIPPLES = ExcaliburWorldLight.ripples(ATLAS);
     private static final MultiBufferSource.BufferSource BUFFERS =
@@ -67,7 +70,11 @@ public final class ExcaliburVisuals {
     }
 
     @SubscribeEvent public static void render(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES
+                && event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
+        boolean pack = ShaderPackCompat.active();
+        if (event.getStage() != (pack ? RenderLevelStageEvent.Stage.AFTER_ENTITIES
+                : RenderLevelStageEvent.Stage.AFTER_PARTICLES) || ShaderPackCompat.shadowPass()) return;
         var level = Minecraft.getInstance().level;
         bindWorld(level);
         if (level == null) return;
@@ -81,15 +88,18 @@ public final class ExcaliburVisuals {
             if (f == null) f = new Frame(event, false);
             draw(f, level, active, tick - active.born + partial, partial);
         }
-        if (f != null) BUFFERS.endBatch(MATERIAL);
-        if (ExcaliburGroundSparks.drawRipples(event, partial)) BUFFERS.endBatch(GROUND_RIPPLES);
+        if (!pack && f != null) BUFFERS.endBatch(MATERIAL);
+        boolean ripples = ExcaliburGroundSparks.drawRipples(event, partial);
+        if (!pack && ripples) BUFFERS.endBatch(GROUND_RIPPLES);
         Frame light = drawSkyCharges(event, level, partial);
         for (var active : ACTIVE) {
             if (active.cue.kind() != ExcaliburEffects.Kind.BEAM) continue;
             if (light == null) light = new Frame(event, true);
             draw(light, level, active, tick - active.born + partial, partial);
         }
-        if (light != null) BUFFERS.endBatch(WORLD_LIGHT);
+        if (!pack && light != null) BUFFERS.endBatch(WORLD_LIGHT);
+        // Under a pack all three streams went into the level's own source during its entity phase.
+        // Do not endBatch, clear a particles target, or bind Minecraft's main framebuffer here.
     }
 
     private static void draw(Frame f, ClientLevel level, Active active, double age, float partial) {
@@ -139,7 +149,8 @@ public final class ExcaliburVisuals {
     private static final Map<Integer, ChargeSocket> SKY_FEET = new HashMap<>();
 
     @SubscribeEvent public static void clearSkyFeet(RenderLevelStageEvent event) {
-        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS) SKY_FEET.clear();
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS
+                && !ShaderPackCompat.shadowPass()) SKY_FEET.clear();
     }
 
     private static double skyPower(double chant) {
@@ -273,6 +284,7 @@ public final class ExcaliburVisuals {
     }
 
     static void chargeAt(MultiBufferSource buffers, double age, Vec3 root, Vec3 tip, boolean firstPerson, int owner) {
+        if (ShaderPackCompat.shadowPass()) return;
         Vec3 blade = tip.subtract(root);
         double length = blade.length();
         if (length < .001) return;
@@ -369,6 +381,7 @@ public final class ExcaliburVisuals {
     private static final int AIR_FOLD = 0xb9dcdf;
 
     static void windChargeAt(MultiBufferSource buffers, double age, Vec3 root, Vec3 tip) {
+        if (ShaderPackCompat.shadowPass()) return;
         Vec3 blade = tip.subtract(root);
         double length = blade.length();
         if (length < .001) return;
@@ -827,13 +840,19 @@ public final class ExcaliburVisuals {
         final Vec3 camera, right, up;
         final Matrix4f pose;
         final VertexConsumer out;
+        final boolean pack;
+        final Matrix3f normals;
+        final NativeQuad nativeQuad;
 
         Frame(MultiBufferSource buffers) {
             camera = Vec3.ZERO;
             right = new Vec3(1, 0, 0);
             up = new Vec3(0, 1, 0);
             pose = new Matrix4f();
-            out = buffers.getBuffer(MATERIAL);
+            pack = ShaderPackCompat.active();
+            normals = pack ? new Matrix3f() : null;
+            nativeQuad = pack ? new NativeQuad() : null;
+            out = buffers.getBuffer(pack ? PACK_MATERIAL : MATERIAL);
         }
 
         Frame(RenderLevelStageEvent event, boolean worldLight) {
@@ -847,7 +866,11 @@ public final class ExcaliburVisuals {
             right = new Vec3(-left.x(), -left.y(), -left.z());
             up = new Vec3(top.x(), top.y(), top.z());
             pose = event.getPoseStack().last().pose();
-            out = BUFFERS.getBuffer(material);
+            pack = ShaderPackCompat.active();
+            normals = pack ? event.getPoseStack().last().normal() : null;
+            nativeQuad = pack ? new NativeQuad() : null;
+            out = pack ? Minecraft.getInstance().renderBuffers().bufferSource().getBuffer(PACK_MATERIAL)
+                    : BUFFERS.getBuffer(material);
         }
 
         Vec3 side(Vec3 midpoint, Vec3 direction) {
@@ -918,10 +941,45 @@ public final class ExcaliburVisuals {
         }
 
         void vertex(Vec3 p, float u, float v, int color, int alpha) {
+            if (pack) {
+                nativeQuad.vertex(p, u, v, color, alpha);
+                return;
+            }
             out.vertex(pose, (float)(p.x - camera.x), (float)(p.y - camera.y), (float)(p.z - camera.z))
                     .color(color >> 16 & 255, color >> 8 & 255, color & 255, alpha)
                     .uv(u, v).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(LightTexture.FULL_BRIGHT)
                     .normal(0, 1, 0).endVertex();
+        }
+
+        // An authored light pass didn't need face normals; normal-aware shader packs do. This also
+        // handles the degenerate four-vertex triangles in the plume without emitting NaNs.
+        private final class NativeQuad {
+            final Vec3[] positions = new Vec3[4];
+            final float[] us = new float[4], vs = new float[4];
+            final int[] colors = new int[4], alphas = new int[4];
+            int size;
+            void vertex(Vec3 p, float u, float v, int color, int alpha) {
+                positions[size] = p; us[size] = u; vs[size] = v; colors[size] = color; alphas[size++] = alpha;
+                if (size < 4) return;
+                size = 0;
+                Vec3 a = positions[0], b = positions[1], c = positions[2], d = positions[3];
+                double ax = c.x-a.x, ay = c.y-a.y, az = c.z-a.z, bx = d.x-b.x, by = d.y-b.y, bz = d.z-b.z;
+                double x = ay*bz-az*by, y = az*bx-ax*bz, z = ax*by-ay*bx;
+                double length = Math.sqrt(x*x+y*y+z*z);
+                if (length < 1e-10) { x = 0; y = 1; z = 0; }
+                else {
+                    // Ribbons and plumes are two-sided. Shade the face visible to this camera.
+                    double scale = ((camera.x-a.x)*x+(camera.y-a.y)*y+(camera.z-a.z)*z < 0 ? -1 : 1) / length;
+                    x *= scale; y *= scale; z *= scale;
+                }
+                for (int i = 0; i < 4; i++) {
+                    Vec3 point = positions[i]; int rgb = colors[i];
+                    out.vertex(pose, (float)(point.x-camera.x), (float)(point.y-camera.y), (float)(point.z-camera.z))
+                            .color(rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, alphas[i]).uv(us[i], vs[i])
+                            .overlayCoords(OverlayTexture.NO_OVERLAY).uv2(LightTexture.FULL_BRIGHT)
+                            .normal(normals, (float)x, (float)y, (float)z).endVertex();
+                }
+            }
         }
     }
 }

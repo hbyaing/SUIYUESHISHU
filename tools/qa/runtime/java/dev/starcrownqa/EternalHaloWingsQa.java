@@ -1,7 +1,6 @@
 package dev.starcrownqa;
 
 import dev.starcrown.*;
-import com.mojang.blaze3d.vertex.PoseStack;
 import java.nio.file.*;
 import java.util.ArrayList;
 import net.minecraft.client.*;
@@ -18,7 +17,6 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
-import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import top.theillusivec4.curios.api.CuriosApi;
 
@@ -41,22 +39,8 @@ public final class EternalHaloWingsQa {
     }
     private static void setupPoseAudit() {
         var mc=Minecraft.getInstance();var model=new PlayerModel<AbstractClientPlayer>(mc.getEntityModels().bakeLayer(ModelLayers.PLAYER),false);
-        var a=new PoseStack();EternalHaloRenderer.wornPose(model,a,100);
-        model.head.xRot=.9f;model.head.yRot=1.2f;model.head.zRot=.4f;
-        var b=new PoseStack();EternalHaloRenderer.wornPose(model,b,100);
-        check(a.last().pose().equals(b.last().pose(),1e-7f),"actual worn transform ignores all three head rotations");
-        check(Math.abs(EternalHaloRenderer.WORN_SCALE-1.083f)<.001,"original assembly uniformly scaled to match source body and player height");
-        check(EternalHaloRenderer.BACK_OFFSET>.30f,"source halo position remains behind the head outer layer");
-        model.body.yRot=.3f;var c=new PoseStack();EternalHaloRenderer.wornPose(model,c,100);
-        check(!a.last().pose().equals(c.last().pose(),1e-4f),"torso motion still carries the floating halo");
-        check(EternalHaloRenderer.HEIGHT_OFFSET<-.46f,"source-aligned halo anchor raised over 0.14 block from 1.20.48");
-        check(EternalHaloRenderer.WORN_SCALE==EternalHaloRenderer.WINGS_SCALE,"halo and wings preserve the source relative scale");
+        EternalHaloPoseAudit.verify(model,EternalHaloWingsQa::check);
         check(EternalHaloRenderer.wingTriangles()==6121,"both original source wings loaded: 6121 mesh triangles");
-        var wa=new PoseStack();EternalHaloRenderer.wingsPose(model,wa,100);
-        model.head.xRot=-1.1f;model.head.yRot=-1.4f;
-        var wb=new PoseStack();EternalHaloRenderer.wingsPose(model,wb,100);
-        check(wa.last().pose().equals(wb.last().pose(),1e-7f),"wings ignore independent head rotation");
-        check(wa.last().pose().getTranslation(new org.joml.Vector3f()).equals(c.last().pose().getTranslation(new org.joml.Vector3f()),1e-7f),"halo and original wings share the same body anchor");
     }
     private static void camera(double x,double z,float yaw) {
         var mc=Minecraft.getInstance();if(camera==null)camera=new ArmorStand(EntityType.ARMOR_STAND,mc.level);
@@ -163,7 +147,7 @@ public final class EternalHaloWingsQa {
                     camera.setPos(4,103.12,8);camera.yo=103.12;camera.setXRot(15.5f);camera.xRotO=15.5f;
                 }
                 default -> {
-                    finished=true;log(gapOnly()?"COMPLETE inner-only rewind overlay and source-reference camera comparison":"COMPLETE raised halo and original 6121-triangle double wings, head independence, front/side/back/crouch, bloom, occlusion, reload, resize, visibility and inner-only rewind");mc.stop();
+                    finished=true;log(gapOnly()?"COMPLETE inner-only rewind overlay and source-reference camera comparison":"COMPLETE raised halo and original 6121-triangle double wings, ring follows head; wings follow torso, front/side/back/crouch, bloom, occlusion, reload, resize, visibility and inner-only rewind");mc.stop();
                 }
             }
             previousComposites=EternalHaloBloom.composites();

@@ -36,7 +36,7 @@ public final class DollHands {
    SelfDollRenderer.renderForPlayer(player,pose,buffers,light,OverlayTexture.NO_OVERLAY,DollAnimation.jumpAmount(player,event.getPartialTick()));
   }else{
    DollRenderer.renderBody(StarcrownDoll.dollState(stack),pose,buffers,light,OverlayTexture.NO_OVERLAY,DollAnimation.jumpAmount(player,event.getPartialTick()));
-   pose.translate(.5,0,.5);DollRenderer.renderEffects((player.level().getGameTime()+event.getPartialTick())/20.,pose,buffers,StarcrownDoll.isChengran(stack));
+   pose.translate(.5,0,.5);DollRenderer.renderEffects((player.level().getGameTime()+event.getPartialTick())/20.,pose,buffers,StarcrownDoll.isChengran(stack),light,false);
   }
   pose.popPose();pose.popPose();
  }

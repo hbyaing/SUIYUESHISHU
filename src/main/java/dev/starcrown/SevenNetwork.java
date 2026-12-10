@@ -5,7 +5,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraftforge.network.*;
 import net.minecraftforge.network.simple.SimpleChannel;
 public final class SevenNetwork {
- private static final String PROTOCOL="11";
+ private static final String PROTOCOL="13";
  public static final SimpleChannel CHANNEL=NetworkRegistry.newSimpleChannel(new ResourceLocation(StarcrownDoll.ID,"seven"),()->PROTOCOL,PROTOCOL::equals,PROTOCOL::equals);
  public record Action(int id,int value){static void encode(Action a,FriendlyByteBuf b){b.writeVarInt(a.id);b.writeVarInt(a.value);}static Action decode(FriendlyByteBuf b){return new Action(b.readVarInt(),b.readVarInt());}static void handle(Action a,Supplier<NetworkEvent.Context> supplier){var context=supplier.get();context.enqueueWork(()->{var p=context.getSender();if(p==null||a.id<0||a.id>CalmYule.CLEAR_PACTS_ACTION||(a.id==DivineSeven.POTION_LEVEL_ACTION?(a.value<PotionFilter.MIN_LEVEL||a.value>PotionFilter.MAX_LEVEL):(a.value<0||a.value>7)))return;long now=p.serverLevel().getGameTime();var data=p.getPersistentData();if(data.contains("starcrown_last_action")&&data.getLong("starcrown_last_action")==now)return;data.putLong("starcrown_last_action",now);DivineSeven.action(p,a.id,a.value);sync(p);});context.setPacketHandled(true);}}
  public record State(boolean domain,boolean night,boolean mine,boolean players,int speed,int mining){

@@ -58,7 +58,6 @@ public final class TreasuryItems {
             if (!owner.isAlive() || owner.isSpectator() || owner.level() != level || !owner.isUsingItem()
                     || owner.getUsedItemHand() != hand || owner.getUseItem() != stack
                     || owner.getItemInHand(hand) != stack || owner.getInventory().selected != slot) return false;
-            if (stack.getItem() instanceof GateOfBabylon) return GateOfBabylon.full(stack) == full;
             return stack.is(StarcrownDoll.EA.get()) && EaSkill.selected(stack) == (full ? EaSkill.GATE_FULL : EaSkill.GATE_NORMAL);
         }
 

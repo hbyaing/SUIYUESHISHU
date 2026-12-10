@@ -1,6 +1,7 @@
 package dev.eavfx;
 
 import com.mojang.blaze3d.vertex.*;
+import net.minecraft.util.Mth;
 import net.minecraft.client.renderer.*;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
@@ -33,8 +34,13 @@ public final class EaBeam extends RenderType {
         event.registerShader(new ShaderInstance(event.getResourceProvider(), new ResourceLocation("starcrown_ea", "beam_glow"), DefaultVertexFormat.POSITION_COLOR_TEX), s -> glow=s);
     }
 
-    public static void draw(PoseStack pose, Vec3 origin, Vec3 forward, Vec3 side, Vec3 up, EaFrame frame) {
-        if (core == null || glow == null || frame.length() <= .01 || frame.fade() <= 0) return;
+    static void draw(PoseStack pose, Vec3 origin, Vec3 forward, Vec3 side, Vec3 up, EaFrame frame, boolean pack) {
+        if (frame.length() <= .01 || frame.fade() <= 0) return;
+        if (pack) {
+            drawPack(pose, origin, forward, side, up, frame);
+            return;
+        }
+        if (core == null || glow == null) return;
         float time = EaClient.visualTick()/20f;
         for (int pass=0; pass<2; pass++) {
             ShaderInstance shader = pass==0 ? core : glow;
@@ -59,6 +65,79 @@ public final class EaBeam extends RenderType {
             }
             BUFFER.endBatch(type);
         }
+    }
+
+    private record Ring(double y, double radius, double axialNormal) {}
+    private record Sample(Vec3 position, Vec3 normal, float r, float g, float b, float alpha) {}
+
+    /** A bounded, rounded vanilla entity mesh with a travelling gold core and crimson corona. */
+    private static void drawPack(PoseStack pose, Vec3 origin, Vec3 forward, Vec3 side, Vec3 up, EaFrame frame) {
+        final int sides = origin.lengthSqr() > 52*52 ? 24 : 32, capRings = 6;
+        double length = frame.length(), growth = Math.min(1, length / 8.0);
+        double radius = EaServer.BEAM_RADIUS * growth, cap = Math.min(EaServer.BEAM_RADIUS, length * .5);
+        int middle = Math.max(1, Math.min(24, (int)Math.ceil((length - 2 * cap) / 2.0)));
+        Ring[] rings = new Ring[2 * capRings + middle + 1];
+        for (int i=0; i <= capRings; i++) {
+            double a = i * Math.PI * .5 / capRings, x = cap * (1 - Math.cos(a)), r = radius * Math.sin(a);
+            rings[i] = new Ring(x, r, -Math.cos(a));
+            rings[rings.length - 1 - i] = new Ring(length - x, r, Math.cos(a));
+        }
+        for (int i=1; i < middle; i++) {
+            rings[i + capRings] = new Ring(cap + (length - 2 * cap) * i / middle, radius, 0);
+        }
+        Vec3 eye = WeaponPackGeometry.eye(WeaponPackGeometry.inverseView(pose.last()));
+        Vec3[] radials = new Vec3[sides];
+        for (int i=0; i < sides; i++) radials[i] = radial(side, up, (float)i / sides);
+        double clock = EaClient.visualTick() / 20.0;
+        for (int pass=0; pass<2; pass++) {
+            RenderType type = pass==0
+                    ? RenderType.entityTranslucentCull(WeaponPackGeometry.WHITE) : WeaponPackGeometry.EMISSIVE;
+            VertexConsumer out = BUFFER.getBuffer(type);
+            Sample[] lower=new Sample[sides], upper=new Sample[sides];
+            samplePack(lower, rings[0], radials, origin, forward, eye, radius, clock, frame.fade(), pass!=0);
+            for (int j=1; j<rings.length; j++) {
+                if (rings[j].y() - rings[j-1].y() < 1e-7) continue;
+                samplePack(upper, rings[j], radials, origin, forward, eye, radius, clock, frame.fade(), pass!=0);
+                for (int i=0; i<sides; i++) {
+                    int next=(i+1)%sides;
+                    putPack(out,pose.last(),lower[i]); putPack(out,pose.last(),upper[i]);
+                    putPack(out,pose.last(),upper[next]); putPack(out,pose.last(),lower[next]);
+                }
+                Sample[] swap=lower; lower=upper; upper=swap;
+            }
+            BUFFER.endBatch(type);
+        }
+    }
+
+    private static void samplePack(Sample[] dest, Ring ring, Vec3[] radials, Vec3 origin,
+                                   Vec3 axis, Vec3 eye, double radius, double clock, float fade, boolean glow) {
+        Vec3 center=origin.add(axis.scale(ring.y()));
+        Vec3 axial=axis.scale(ring.axialNormal());
+        for (int i=0; i<radials.length; i++) {
+            double turn=2*Math.PI*i/radials.length, y=ring.y();
+            Vec3 p=center.add(radials[i].scale(ring.radius()*(glow?1.014:1)));
+            Vec3 n=axial.add(radials[i].scale(ring.radius()/radius)).normalize();
+            float facing=(float)Math.abs(n.dot(eye.subtract(p).normalize()));
+            float rim=(float)Math.pow(1-Mth.clamp(facing,0,1),2.2);
+            float vein=.5f+.5f*Mth.cos((float)(4*turn-y*.61+clock*8));
+            vein*=vein; vein*=vein;
+            if (glow) {
+                dest[i]=new Sample(p,n,1,.042f+.19f*vein,.03f,fade*(.21f*rim+.19f*vein));
+            } else {
+                float plasma=.5f+.5f*Mth.sin((float)(2*turn+y*.87-clock*5+.83*Math.sin(3*turn-y*.34+clock*6)));
+                float core=.2f+.8f*plasma;
+                float lower=.5f-.5f*Mth.sin((float)turn);
+                float corona=Mth.clamp(1.08f*rim+.32f*lower*(.4f+.6f*vein),0,1);
+                dest[i]=new Sample(p,n,Mth.lerp(corona,1,.57f+.43f*vein),
+                        Mth.lerp(corona,.62f+.38f*core,.016f+.09f*vein),
+                        Mth.lerp(corona,.29f+.63f*core,.022f),fade);
+            }
+        }
+    }
+
+    private static void putPack(VertexConsumer out,PoseStack.Pose pose,Sample sample) {
+        WeaponPackGeometry.put(out,pose,sample.position(),sample.normal(),.5f,.5f,
+                sample.r(),sample.g(),sample.b(),sample.alpha());
     }
 
     private static void band(VertexConsumer out,PoseStack pose,Vec3 origin,Vec3 axis,Vec3 side,Vec3 up,

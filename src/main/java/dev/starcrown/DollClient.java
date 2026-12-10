@@ -60,7 +60,7 @@ public class DollClient {
     return;
    }
    DollRenderer.renderBody(StarcrownDoll.dollState(stack),p,b,light,overlay,DollAnimation.jumpAmount(player,partial));p.popPose();
-   DollRenderer.renderEffects((player.level().getGameTime()+partial)/20.,p,b,StarcrownDoll.isChengran(stack));p.popPose();
+   DollRenderer.renderEffects((player.level().getGameTime()+partial)/20.,p,b,StarcrownDoll.isChengran(stack),light,false);p.popPose();
   }
  }
  static class Star extends TextureSheetParticle {

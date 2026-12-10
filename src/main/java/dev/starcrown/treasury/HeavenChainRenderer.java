@@ -1,5 +1,8 @@
 package dev.starcrown.treasury;
 
+import dev.eavfx.WeaponPackGeometry;
+import dev.starcrown.ShaderPackCompat;
+import org.joml.Matrix3f;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
@@ -61,7 +64,10 @@ public final class HeavenChainRenderer extends RenderType {
             Matrix4f matrix = pose.last().pose();
             Vector3f eye = new Matrix4f(RenderSystem.getModelViewMatrix()).mul(matrix).invert()
                     .transformPosition(new Vector3f());
-            ChainBatch batch = new ChainBatch(BUFFERS.getBuffer(GOLD), matrix, new Vec3(eye.x, eye.y, eye.z));
+            boolean pack=ShaderPackCompat.active();
+            RenderType type=pack?WeaponPackGeometry.SOLID:GOLD;
+            ChainBatch batch = new ChainBatch(BUFFERS.getBuffer(type), matrix, new Vec3(eye.x, eye.y, eye.z),
+                    pack?pose.last().normal():null);
             for (int i = 0; i < anchors.size(); i++) {
                 double order = (double)i / (anchors.size() - 1);
                 double lead = 12 + 4.5 * order;
@@ -101,7 +107,7 @@ public final class HeavenChainRenderer extends RenderType {
                     batch.link(path.at(distance), axis, across, scale, pulse);
                 }
             }
-            BUFFERS.endBatch(GOLD);
+            BUFFERS.endBatch(type);
         } finally {
             pose.popPose();
         }
@@ -217,11 +223,15 @@ public final class HeavenChainRenderer extends RenderType {
         final Vec3 eye;
         final float[] xs = new float[VERTICES], ys = new float[VERTICES], zs = new float[VERTICES];
         final int[] colors = new int[VERTICES];
+        final Matrix3f normals;
+        final float[] ns;
 
-        ChainBatch(VertexConsumer out, Matrix4f matrix, Vec3 eye) {
+        ChainBatch(VertexConsumer out, Matrix4f matrix, Vec3 eye, Matrix3f normals) {
             this.out = out;
             this.matrix = matrix;
             this.eye = eye;
+            this.normals=normals;
+            ns=normals==null?null:new float[3*VERTICES];
         }
 
         void link(Vec3 origin, Vec3 tangent, Vec3 across, double scale, double pulse) {
@@ -236,8 +246,12 @@ public final class HeavenChainRenderer extends RenderType {
                 double ny=v[3]*across.y + v[4]*tangent.y + v[5]*binormal.y;
                 double nz=v[3]*across.z + v[4]*tangent.z + v[5]*binormal.z;
                 colors[i]=gold(nx,ny,nz,half,v[6],pulse);
+                if(ns!=null){ns[i*3]=(float)nx;ns[i*3+1]=(float)ny;ns[i*3+2]=(float)nz;}
             }
-            for (int i : QUADS) vertex(xs[i],ys[i],zs[i],colors[i]);
+            for (int i : QUADS) {
+                if(ns==null)vertex(xs[i],ys[i],zs[i],colors[i]);
+                else packVertex(xs[i],ys[i],zs[i],colors[i],ns[i*3],ns[i*3+1],ns[i*3+2]);
+            }
         }
 
         void spear(Vec3 origin, Vec3 tangent, Vec3 across, double scale, double pulse) {
@@ -256,8 +270,12 @@ public final class HeavenChainRenderer extends RenderType {
         void facet(Vec3 a, Vec3 b, Vec3 c, Vec3 half, double pulse) {
             Vec3 n = c.subtract(a).cross(b.subtract(a)).normalize();
             int color = gold(n.x,n.y,n.z,half,0,pulse);
-            vertex((float)a.x,(float)a.y,(float)a.z,color); vertex((float)b.x,(float)b.y,(float)b.z,color);
-            vertex((float)c.x,(float)c.y,(float)c.z,color); vertex((float)c.x,(float)c.y,(float)c.z,color);
+            if(normals==null) {
+                vertex((float)a.x,(float)a.y,(float)a.z,color); vertex((float)b.x,(float)b.y,(float)b.z,color);
+                vertex((float)c.x,(float)c.y,(float)c.z,color); vertex((float)c.x,(float)c.y,(float)c.z,color);
+            } else {
+                for(Vec3 p:new Vec3[]{a,b,c,c})packVertex((float)p.x,(float)p.y,(float)p.z,color,(float)n.x,(float)n.y,(float)n.z);
+            }
         }
 
         static int gold(double nx, double ny, double nz, Vec3 half, double inner, double pulse) {
@@ -273,6 +291,11 @@ public final class HeavenChainRenderer extends RenderType {
             int g = (int)Math.min(255, (43 + 134*shade)*occlusion + 106*glint + 150*streak);
             int b = (int)Math.min(255, (11 + 55*shade)*occlusion + 153*glint + 154*streak);
             return r<<16 | g<<8 | b;
+        }
+
+        void packVertex(float x,float y,float z,int color,float nx,float ny,float nz) {
+            WeaponPackGeometry.put(out,matrix,x,y,z,.5f,.5f,(color>>16&255)/255f,(color>>8&255)/255f,
+                    (color&255)/255f,1).normal(normals,nx,ny,nz).endVertex();
         }
 
         void vertex(float x, float y, float z, int color) {

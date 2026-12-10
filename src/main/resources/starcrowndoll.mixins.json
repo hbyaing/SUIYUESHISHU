@@ -49,14 +49,25 @@
     "EntitySectionGuard",
     "InventoryEquipment",
     "EternalLife",
+    "EternalInstantEffect",
+    "EternalPotionMark",
+    "EternalAbsorption",
+    "EternalLockedAttribute",
+    "EternalArrowCritical",
+    "EternalAttributesLibCritical",
+    "EternalCombatSeeds",
+    "EternalArmor",
     "EternalNaturalHealing"
   ],
   "injectors": {
     "defaultRequire": 0
   },
   "client": [
+    "EternalTitleAlignment",
+    "EternalBodyfireOverlay",
     "ExcaliburCamera",
     "ExcaliburAirHand",
+    "ExcaliburOculusHand",
     "ExcaliburBladeMaterial",
     "ExcaliburPlayerGrip",
     "ExcaliburSupportItem",

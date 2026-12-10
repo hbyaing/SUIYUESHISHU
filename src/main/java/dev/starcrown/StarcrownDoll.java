@@ -44,6 +44,7 @@ public class StarcrownDoll {
  static final DeferredRegister<Item> ITEMS=DeferredRegister.create(ForgeRegistries.ITEMS,ID);
  public static final DeferredRegister<net.minecraft.world.entity.EntityType<?>> ENTITIES=DeferredRegister.create(ForgeRegistries.ENTITY_TYPES,ID);
  public static final RegistryObject<net.minecraft.world.entity.EntityType<EnkiduCompanion>> ENKIDU=ENTITIES.register("enkidu",()->net.minecraft.world.entity.EntityType.Builder.of(EnkiduCompanion::new,net.minecraft.world.entity.MobCategory.MISC).sized(.7F,.85F).noSave().fireImmune().clientTrackingRange(8).updateInterval(2).build("enkidu"));
+ public static final RegistryObject<net.minecraft.world.entity.EntityType<SkyfireProjectileEntity>> SKYFIRE=ENTITIES.register("skyfire",()->net.minecraft.world.entity.EntityType.Builder.<SkyfireProjectileEntity>of(SkyfireProjectileEntity::new,net.minecraft.world.entity.MobCategory.MISC).sized(1.5f,1.5f).noSave().noSummon().fireImmune().clientTrackingRange(8).updateInterval(1).build("skyfire"));
  static final DeferredRegister<BlockEntityType<?>> TYPES=DeferredRegister.create(ForgeRegistries.BLOCK_ENTITY_TYPES,ID);
  public static final RegistryObject<Block> DOLL=BLOCKS.register("doll",()->new DollBlock());
  public static final RegistryObject<Item> ITEM=ITEMS.register("doll",()->new WearableDoll());

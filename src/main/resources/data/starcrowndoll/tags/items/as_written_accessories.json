@@ -1,6 +1,7 @@
 {
   "replace": false,
   "values": [
+    "starcrowndoll:eternal_love_book",
     {"id": "starcrowndoll:as_written", "required": false}
   ]
 }

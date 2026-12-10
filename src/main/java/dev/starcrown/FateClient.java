@@ -148,6 +148,9 @@ public final class FateClient {
         event.setCanceled(true);
         HumanoidArm arm=cast.offhand()?p.getMainArm().getOpposite():p.getMainArm();float side=arm==HumanoidArm.RIGHT?1:-1;
         var pose=event.getPoseStack();
+        boolean pack=ShaderPackCompat.active();
+        var handBuffers=pack?event.getMultiBufferSource():DRAW_BUFFER;
+        if(pack)FatePackRetrieval.handAperture(pose,handBuffers,side,age);
         float reach=step(age,80,102),clench=step(age,101,113),pull=step(age,141,157);
         float x=side*(.50f-.60f*reach+.50f*pull),y=-.21f+.21f*reach-.16f*pull,z=-.86f-.16f*reach-.10f*pull;
         var screen=new org.joml.Matrix4f(com.mojang.blaze3d.systems.RenderSystem.getProjectionMatrix())
@@ -177,19 +180,22 @@ public final class FateClient {
             var palmClip=new org.joml.Matrix4f(com.mojang.blaze3d.systems.RenderSystem.getProjectionMatrix())
                     .mul(com.mojang.blaze3d.systems.RenderSystem.getModelViewMatrix()).mul(pose.last().pose());
             palmClip.transformProject(-side*6.15f/16,10.6f/16,-1.1f/16,fist);
-            FateVfx.handSurface(age,side,aperture.x,aperture.y,fist.x,fist.y,false);
-            FateDrawHand.draw(renderer,p,arm==HumanoidArm.LEFT,pose,DRAW_BUFFER,event.getPackedLight(),age);
+            if(!pack)FateVfx.handSurface(age,side,aperture.x,aperture.y,fist.x,fist.y,false);
+            FateDrawHand.draw(renderer,p,arm==HumanoidArm.LEFT,pose,handBuffers,event.getPackedLight(),age);
+            if(pack)FatePackRetrieval.handFracture(pose,handBuffers,side,age);
         }finally{pose.popPose();}
         if(age>=143){
             pose.pushPose();try{
                 pose.translate(x,y,z);
                 pose.mulPose(Axis.ZP.rotationDegrees(side*(82-52*step(age,149,160))));
                 pose.mulPose(Axis.YP.rotationDegrees(90));pose.scale(.8f,.8f,.8f);
-                FateItemRenderer.drawHeldEa(pose,DRAW_BUFFER,event.getPackedLight(),-1,0);
+                FateItemRenderer.drawHeldEa(pose,handBuffers,event.getPackedLight(),-1,0);
             }finally{pose.popPose();}
         }
-        DRAW_BUFFER.endBatch();
-        FateVfx.handSurface(age,side,aperture.x,aperture.y,fist.x,fist.y,true);
+        if(!pack) {
+            DRAW_BUFFER.endBatch();
+            FateVfx.handSurface(age,side,aperture.x,aperture.y,fist.x,fist.y,true);
+        }
     }
     public static final class Setup {
         public static void register(net.minecraftforge.eventbus.api.IEventBus bus){bus.addListener(Setup::reload);}

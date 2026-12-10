@@ -7,10 +7,10 @@ import org.joml.Vector3f;
 public final class CrownMesh {
  static final float CX=0,CZ=.125f,BASE=1.067f,R=.291f;
  static final java.util.List<float[]> VERTICES=new java.util.ArrayList<>();
- static void render(PoseStack p,MultiBufferSource buffers){
+ static void render(PoseStack p,MultiBufferSource buffers,int metalLight){
   if(VERTICES.isEmpty())build(null,null);
   var v=buffers.getBuffer(RenderType.entityCutoutNoCull(DollRenderer.TEX));
-  for(float[] q:VERTICES)v.vertex(p.last().pose(),q[0],q[1],q[2]).color(q[3],q[4],q[5],1).uv(.5f,.5f).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(15728880).normal(p.last().normal(),q[6],q[7],q[8]).endVertex();
+  for(float[] q:VERTICES)v.vertex(p.last().pose(),q[0],q[1],q[2]).color(q[3],q[4],q[5],1).uv(.5f,.5f).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(q[9]!=0?LightTexture.FULL_BRIGHT:metalLight).normal(p.last().normal(),q[6],q[7],q[8]).endVertex();
  }
  static void build(PoseStack p,VertexConsumer v){
   band(v,p,R,BASE,.014f,.024f);
@@ -27,14 +27,14 @@ public final class CrownMesh {
    rod(v,p,new Vector3f(x,BASE+.025f,z),new Vector3f(x,BASE+height-.028f,z),.004f,.94f,.73f,.38f);
    diamond(v,p,x,BASE+height-.013f,z,.009f,.047f,.009f,1,.87f,.6f);
    star(v,p,x,BASE+height-.047f,z,.025f,.042f,.007f,1,.85f,.55f);
-   diamond(v,p,x,BASE+.048f,z,.009f,.014f,.01f,.49f,.18f,1);
+   diamond(v,p,x,BASE+.048f,z,.009f,.014f,.01f,.49f,.18f,1,true);
   }
   // Front marquise jewel, a gold surround and eight actual jewel facets.
   diamond(v,p,0,BASE+.162f,CZ-R-.006f,.068f,.117f,.015f,1,.84f,.51f);
-  diamond(v,p,0,BASE+.162f,CZ-R-.022f,.049f,.09f,.02f,.76f,.12f,1);
+  diamond(v,p,0,BASE+.162f,CZ-R-.022f,.049f,.09f,.02f,.76f,.12f,1,true);
   star(v,p,0,BASE+.293f,CZ-R-.006f,.026f,.04f,.009f,1,.91f,.72f);
   diamond(v,p,0,BASE+.144f,CZ+R+.006f,.044f,.082f,.014f,1,.83f,.5f);
-  diamond(v,p,0,BASE+.144f,CZ+R+.021f,.03f,.06f,.017f,.65f,.15f,1);
+  diamond(v,p,0,BASE+.144f,CZ+R+.021f,.03f,.06f,.017f,.65f,.15f,1,true);
   for(int i=0;i<20;i++){
    double a=i*Math.PI/10;float x=(float)Math.cos(a)*R,z=CZ+(float)Math.sin(a)*R;
    diamond(v,p,x,BASE+.008f,z,.0045f,.007f,.005f,1,.92f,.72f);
@@ -50,9 +50,13 @@ public final class CrownMesh {
   }
  }
  static void diamond(VertexConsumer v,PoseStack p,float x,float y,float z,float w,float h,float d,float r,float g,float b){
+  diamond(v,p,x,y,z,w,h,d,r,g,b,false);
+ }
+ static void diamond(VertexConsumer v,PoseStack p,float x,float y,float z,float w,float h,float d,float r,float g,float b,boolean gem){
   Vector3f[] points={new Vector3f(x,y+h,z),new Vector3f(x+w,y,z),new Vector3f(x,y-h,z),new Vector3f(x-w,y,z)};
   for(int side=-1;side<=1;side+=2)for(int i=0;i<4;i++){
-   float shade=new float[]{1,.76f,.52f,.89f}[i];tri(v,p,points[i],points[(i+1)%4],new Vector3f(x,y,z+side*d),r*shade,g*shade,b*shade);
+   float shade=new float[]{1,.76f,.52f,.89f}[i];var tip=new Vector3f(x,y,z+side*d);
+   quad(v,p,points[i],points[(i+1)%4],tip,tip,r*shade,g*shade,b*shade,gem);
   }
  }
  static void star(VertexConsumer v,PoseStack p,float x,float y,float z,float w,float h,float d,float r,float g,float b){
@@ -70,7 +74,10 @@ public final class CrownMesh {
  }
  static void tri(VertexConsumer v,PoseStack p,Vector3f a,Vector3f b,Vector3f c,float r,float g,float bl){quad(v,p,a,b,c,c,r,g,bl);}
  static void quad(VertexConsumer v,PoseStack p,Vector3f a,Vector3f b,Vector3f c,Vector3f d,float r,float g,float bl){
+  quad(v,p,a,b,c,d,r,g,bl,false);
+ }
+ static void quad(VertexConsumer v,PoseStack p,Vector3f a,Vector3f b,Vector3f c,Vector3f d,float r,float g,float bl,boolean gem){
   Vector3f n=new Vector3f(b).sub(a).cross(new Vector3f(c).sub(a)).normalize();
-  for(Vector3f q:new Vector3f[]{a,b,c,d})VERTICES.add(new float[]{q.x,q.y,q.z,r,g,bl,n.x,n.y,n.z});
+  for(Vector3f q:new Vector3f[]{a,b,c,d})VERTICES.add(new float[]{q.x,q.y,q.z,r,g,bl,n.x,n.y,n.z,gem?1:0});
  }
 }

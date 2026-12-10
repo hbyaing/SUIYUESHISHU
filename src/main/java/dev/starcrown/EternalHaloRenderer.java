@@ -18,7 +18,8 @@ public final class EternalHaloRenderer implements ICurioRenderer {
     private static final ResourceLocation MESH=new ResourceLocation(StarcrownDoll.ID,"models/accessory/eternal_halo.mesh");
     private static final ResourceLocation WINGS=new ResourceLocation(StarcrownDoll.ID,"models/accessory/eternal_wings.mesh");
     private static final ResourceLocation TEXTURE=new ResourceLocation(StarcrownDoll.ID,"textures/accessory/eternal_halo.png");
-    private static volatile float[] vertices=new float[0];
+    private static final int INNER_FLOATS=920*24;
+    private static volatile float[] haloMesh=new float[0];
     private static volatile float[] wings=new float[0];
     // Match the source avatar's roughly 1.85 m body height to the vanilla model's 2 m height.
     public static final float WORN_SCALE=1.083f;
@@ -26,8 +27,8 @@ public final class EternalHaloRenderer implements ICurioRenderer {
     public static final float HEIGHT_OFFSET=1.501f-1.8155191f*WORN_SCALE;
     public static final float BACK_OFFSET=.31046635f*WORN_SCALE;
     public static void reload(ResourceManager resources) {
-        float[] halo=loadMesh(resources,MESH),nextWings=loadMesh(resources,WINGS);
-        vertices=halo;wings=nextWings;
+        float[] original=loadMesh(resources,MESH),nextWings=loadMesh(resources,WINGS);
+        haloMesh=original;wings=nextWings;
     }
     private static float[] loadMesh(ResourceManager resources,ResourceLocation path) {
         try(var input=new DataInputStream(new BufferedInputStream(resources.open(path)))) {
@@ -41,43 +42,57 @@ public final class EternalHaloRenderer implements ICurioRenderer {
     @Override public <T extends LivingEntity,M extends EntityModel<T>> void render(ItemStack stack,SlotContext context,
             PoseStack pose,RenderLayerParent<T,M> parent,MultiBufferSource buffers,int light,float limbSwing,
             float limbSwingAmount,float partialTick,float ageInTicks,float netHeadYaw,float headPitch) {
-        var entity=context.entity();
-        if(!context.visible()||entity.isInvisible()||entity instanceof net.minecraft.world.entity.player.Player player
-                && DollCameraVisibility.isFirstPersonBodyPass(player))return;
-        if(!(parent.getModel() instanceof HeadedModel headed)||!headed.getHead().visible)return;
-        pose.pushPose();
-        try {
-            wornPose(parent.getModel(),pose,ageInTicks);
-            draw(pose,buffers,LightTexture.FULL_BRIGHT);
-            EternalHaloBloom.capture(pose);
-        } finally {pose.popPose();}
-        pose.pushPose();
-        try {
-            wingsPose(parent.getModel(),pose,ageInTicks);
-            drawTriangles(wings,wings.length,pose,buffers,LightTexture.FULL_BRIGHT);
-        } finally {pose.popPose();}
+        if(!EternalReturn.functionalSlot(context)||!context.visible())return;
+        var player=(net.minecraft.world.entity.player.Player)context.entity();
+        if(player.isInvisible()||DollCameraVisibility.isFirstPersonBodyPass(player)
+                ||stack!=EternalReturn.equipped(player))return;
+        renderEquipped(stack,player,parent.getModel(),pose,buffers,light,ageInTicks);
     }
-    /** Root pose already follows body yaw. Head pitch/yaw must never enter the halo transform. */
+    private static void renderEquipped(ItemStack stack,LivingEntity entity,EntityModel<?> model,PoseStack pose,
+            MultiBufferSource buffers,int light,float ageInTicks) {
+        if(!(model instanceof HeadedModel headed)||!headed.getHead().visible)return;
+        var stage=EternalHaloStages.resolve(entity,stack);
+        pose.pushPose();
+        try {
+            wornPose(model,pose,ageInTicks);
+            // Use the actual converted mesh and unmodified albedo: both original rings, one draw.
+            // No separate star/angle geometry, color cycling, stage fracture or screen halo.
+            draw(pose,buffers,light,false);
+        } finally {pose.popPose();}
+        if(stage.wingsVisible()) {
+            pose.pushPose();
+            try {
+                wingsPose(model,pose,ageInTicks);
+                // The shader pack shades the existing wing mesh; vanilla keeps its authored full-bright finish.
+                drawTriangles(wings,wings.length,pose,buffers,ShaderPackCompat.worldGeometry()?light:LightTexture.FULL_BRIGHT);
+            } finally {pose.popPose();}
+        }
+    }
+    /** Root pose already follows body yaw. Apply the model's relative head joint only to the worn ring. */
     public static void wornPose(EntityModel<?> model,PoseStack pose,float ageInTicks) {
-        attachmentPose(model,pose,ageInTicks);pose.scale(WORN_SCALE,WORN_SCALE,WORN_SCALE);
+        if(model instanceof HeadedModel headed)headed.getHead().translateAndRotate(pose);
+        attachmentOffset(pose,ageInTicks);pose.scale(WORN_SCALE,WORN_SCALE,WORN_SCALE);
     }
+    /** Wings retain their independent torso joint even as the head looks around. */
     public static void wingsPose(EntityModel<?> model,PoseStack pose,float ageInTicks) {
-        attachmentPose(model,pose,ageInTicks);pose.scale(WINGS_SCALE,WINGS_SCALE,WINGS_SCALE);
-    }
-    private static void attachmentPose(EntityModel<?> model,PoseStack pose,float ageInTicks) {
         if(model instanceof HumanoidModel<?> human)human.body.translateAndRotate(pose);
+        attachmentOffset(pose,ageInTicks);pose.scale(WINGS_SCALE,WINGS_SCALE,WINGS_SCALE);
+    }
+    private static void attachmentOffset(PoseStack pose,float ageInTicks) {
         float hover=(float)Math.sin(ageInTicks*.065f)*.018f;
         pose.translate(0,HEIGHT_OFFSET+hover,BACK_OFFSET);
     }
     public static int wingTriangles(){return wings.length/24;}
-    static float[] mesh() {return vertices;}
+    static float[] mesh() {return haloMesh;}
+    /** Legacy bloom selection; the worn ring itself no longer enters the bloom pass. */
+    static int worldMeshStart(float[] mesh) {return Math.min(mesh.length,INNER_FLOATS);}
     static ResourceLocation texture() {return TEXTURE;}
     public static void draw(PoseStack pose,MultiBufferSource buffers,int light) {
         draw(pose,buffers,light,false);
     }
     public static void draw(PoseStack pose,MultiBufferSource buffers,int light,boolean innerOnly) {
-        float[] mesh=vertices;
-        int end=innerOnly?Math.min(mesh.length,920*24):mesh.length;
+        float[] mesh=haloMesh;
+        int end=innerOnly?Math.min(mesh.length,INNER_FLOATS):mesh.length;
         drawTriangles(mesh,end,pose,buffers,light);
     }
     private static void drawTriangles(float[] mesh,int end,PoseStack pose,MultiBufferSource buffers,int light) {

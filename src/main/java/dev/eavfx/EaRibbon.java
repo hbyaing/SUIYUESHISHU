@@ -6,6 +6,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.systems.RenderSystem;
+import dev.starcrown.ShaderPackCompat;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
@@ -59,20 +60,21 @@ public final class EaRibbon extends RenderType {
     }
 
     /** Adds two crossing strips; flush once after the complete effect, not after every segment. */
-    public static void draw(PoseStack pose, Vec3 a, Vec3 b, float width,
-                            float red, float green, float blue, float alpha) {
-        if (shader == null) return;
-        drawInto(BUFFERS, TYPE, pose, a, b, width, red, green, blue, alpha);
+    static void draw(PoseStack pose, Vec3 a, Vec3 b, float width,
+                     float red, float green, float blue, float alpha, boolean pack) {
+        if (!pack && shader == null) return;
+        drawInto(BUFFERS, pack ? WeaponPackGeometry.EMISSIVE : TYPE, pose, a, b, width, red, green, blue, alpha, pack);
     }
 
     public static void drawDark(PoseStack pose, Vec3 a, Vec3 b, float width,
                                 float red, float green, float blue, float alpha) {
-        if (darkShader == null) return;
-        drawInto(DARK_BUFFERS, DARK_TYPE, pose, a, b, width, red, green, blue, alpha);
+        boolean pack=ShaderPackCompat.active();
+        if (!pack && darkShader == null) return;
+        drawInto(DARK_BUFFERS, pack ? WeaponPackGeometry.EMISSIVE : DARK_TYPE, pose, a, b, width, red, green, blue, alpha, pack);
     }
 
     private static void drawInto(MultiBufferSource.BufferSource buffers, RenderType type, PoseStack pose,
-                                 Vec3 a, Vec3 b, float width, float red, float green, float blue, float alpha) {
+                                 Vec3 a, Vec3 b, float width, float red, float green, float blue, float alpha, boolean pack) {
         Vec3 segment = b.subtract(a);
         if (segment.lengthSqr() < 1.0e-10 || !Float.isFinite(width) || !Float.isFinite(alpha)
                 || width <= 0 || alpha <= 0) return;
@@ -96,8 +98,24 @@ public final class EaRibbon extends RenderType {
         side = side.normalize().scale(width * 0.5);
         Vec3 other = axis.cross(side).normalize().scale(width * 0.5);
         VertexConsumer vertices = buffers.getBuffer(type);
-        strip(vertices, matrix, a, b, side, red, green, blue, alpha);
-        strip(vertices, matrix, a, b, other, red, green, blue, alpha * 0.6f);
+        if (pack) {
+            softStrip(vertices, pose.last(), a, b, side, red, green, blue, alpha);
+            softStrip(vertices, pose.last(), a, b, other, red, green, blue, alpha * .60f);
+        } else {
+            strip(vertices, matrix, a, b, side, red, green, blue, alpha);
+            strip(vertices, matrix, a, b, other, red, green, blue, alpha * 0.6f);
+        }
+    }
+
+    private static void softStrip(VertexConsumer out, PoseStack.Pose pose, Vec3 a, Vec3 b, Vec3 offset,
+                                  float r,float g,float blue,float alpha) {
+        Vec3 normal=b.subtract(a).cross(offset).normalize();
+        for(int side=-1;side<=1;side+=2) {
+            WeaponPackGeometry.put(out,pose,a.add(offset.scale(side)),normal,0,0,r,g,blue,0);
+            WeaponPackGeometry.put(out,pose,b.add(offset.scale(side)),normal,1,0,r,g,blue,0);
+            WeaponPackGeometry.put(out,pose,b,normal,1,.5f,r,g,blue,alpha);
+            WeaponPackGeometry.put(out,pose,a,normal,0,.5f,r,g,blue,alpha);
+        }
     }
 
     private static void strip(VertexConsumer out, Matrix4f matrix, Vec3 a, Vec3 b, Vec3 offset,
@@ -114,8 +132,13 @@ public final class EaRibbon extends RenderType {
                 .color(red, green, blue, Math.min(1, alpha)).uv(u, v).endVertex();
     }
 
-    public static void flush() {
-        DARK_BUFFERS.endBatch(DARK_TYPE);
-        BUFFERS.endBatch(TYPE);
+    static void flush(boolean pack) {
+        if (pack) {
+            DARK_BUFFERS.endBatch(WeaponPackGeometry.EMISSIVE);
+            BUFFERS.endBatch(WeaponPackGeometry.EMISSIVE);
+        } else {
+            DARK_BUFFERS.endBatch(DARK_TYPE);
+            BUFFERS.endBatch(TYPE);
+        }
     }
 }

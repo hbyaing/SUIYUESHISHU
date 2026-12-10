@@ -42,12 +42,12 @@ public final class DivineWill {
  public static void update(ServerPlayer p,boolean enable){update(p,enable,false);}
  static void update(ServerPlayer p,boolean enable,boolean refreshEffects){
   var data=p.getPersistentData();
+  CreativeFlightLease.update(p,CreativeFlightLease.Source.DIVINE_WILL,enable);
   if(enable){
    boolean newLease=!data.contains(LEASE);
-   if(newLease){var tag=new CompoundTag();tag.putBoolean("mayfly_before",p.getAbilities().mayfly);tag.putFloat("flight_before",p.getAbilities().getFlyingSpeed());data.put(LEASE,tag);}
+   if(newLease){var tag=new CompoundTag();tag.putFloat("flight_before",p.getAbilities().getFlyingSpeed());data.put(LEASE,tag);}
    var tag=data.getCompound(LEASE);
-   boolean changed=!p.getAbilities().mayfly;
-   p.getAbilities().mayfly=true;
+   boolean changed=false;
    float flight=(float)(.05*DivineSeven.speed(p));
    if(p.getAbilities().getFlyingSpeed()!=flight){p.getAbilities().setFlyingSpeed(flight);changed=true;}
    // Reconcile the client after login, game-mode changes or another mod's abilities packet.
@@ -56,7 +56,7 @@ public final class DivineWill {
    if(newLease||refreshEffects||p.tickCount%20==0)CrownBenefits.update(p,tag,true);
    for(var effect:new java.util.ArrayList<>(p.getActiveEffects()))if(unwanted(effect))p.removeEffect(effect.getEffect());
   }else if(data.contains(LEASE)){
-   var tag=data.getCompound(LEASE);if(tag.contains("flight_before")){p.getAbilities().setFlyingSpeed(tag.getFloat("flight_before"));p.onUpdateAbilities();}if(!p.isCreative()&&!p.isSpectator()&&!tag.getBoolean("mayfly_before")){p.getAbilities().mayfly=false;p.getAbilities().flying=false;p.onUpdateAbilities();}
+   var tag=data.getCompound(LEASE);if(tag.contains("flight_before")){p.getAbilities().setFlyingSpeed(tag.getFloat("flight_before"));p.onUpdateAbilities();}
    CrownBenefits.update(p,tag,false);data.remove(LEASE);DivineSeven.release(p);
   }
   modifier(p,Attributes.MOVEMENT_SPEED,SPEED,DivineSeven.speed(p)-1,AttributeModifier.Operation.MULTIPLY_TOTAL,enable);

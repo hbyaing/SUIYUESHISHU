@@ -20,7 +20,12 @@ public abstract class EntityGuard {
  @Inject(method="canUpdate(Z)V",at=@At("HEAD"),cancellable=true,remap=false,require=1)
  private void nativeUpdateState(boolean enabled,CallbackInfo ci){if(!enabled&&DivineProtection.active((Entity)(Object)this)){DivineProtection.prevent((Entity)(Object)this,"Entity.canUpdate",0);ci.cancel();}}
  @Inject(method={"displayFireAnimation()Z","m_6051_()Z"},at=@At("HEAD"),cancellable=true,remap=false,require=1)
- private void divineVisible(CallbackInfoReturnable<Boolean> ci){if((Object)this instanceof net.minecraft.world.entity.player.Player p&&dev.starcrown.DivineWill.wearing(p))ci.setReturnValue(false);}
+ private void divineVisible(CallbackInfoReturnable<Boolean> ci){
+  if((Object)this instanceof net.minecraft.world.entity.player.Player p){
+   if(p.level().isClientSide&&dev.starcrown.EternalReturn.showBodyfire(p))ci.setReturnValue(true);
+   else if(dev.starcrown.DivineWill.wearing(p))ci.setReturnValue(false);
+  }
+ }
  @Inject(method={"teleportTo(DDD)V","m_6021_(DDD)V"},at=@At("HEAD"),cancellable=true,remap=false,require=1)
  private void sevenTeleport(double x,double y,double z,CallbackInfo ci){if(dev.starcrown.DivineSeven.ruled((Entity)(Object)this))ci.cancel();}
 

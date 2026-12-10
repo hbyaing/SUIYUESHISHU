@@ -1,324 +1,423 @@
 package dev.starcrown;
 
+import java.math.BigDecimal;
 import java.util.*;
-import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.tags.DamageTypeTags;
-import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.resources.*;
+import net.minecraft.server.level.*;
+import net.minecraft.tags.*;
+import net.minecraft.world.damagesource.*;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.ai.attributes.*;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.*;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.*;
 import net.minecraftforge.fml.common.Mod;
 import top.theillusivec4.curios.api.CuriosApi;
+import top.theillusivec4.curios.api.SlotContext;
 
-/** All combat decisions and fuel mutations are server authoritative. Clocks use overworld ticks. */
+/** Gameplay authority lives on the logical server; item-bound fuel, character-bound seeds/turns. */
 @Mod.EventBusSubscriber(modid=StarcrownDoll.ID)
 public final class EternalReturn {
-    public static final int CAP=33_550_336;
-    private static final String ROOT="starcrown_eternal_return", FUEL="EternalKindling", AWAKENED="EternalAwakened";
-    private static final UUID HEALTH=UUID.fromString("40de8c8a-7e16-46d0-a931-3d193ed19d60"),
-            SPEED=UUID.fromString("40de8c8a-7e16-46d0-a931-3d193ed19d61"),
-            ATTACK_SPEED=UUID.fromString("40de8c8a-7e16-46d0-a931-3d193ed19d62"),
-            KNOCKBACK=UUID.fromString("40de8c8a-7e16-46d0-a931-3d193ed19d63");
-    private static final Map<ServerPlayer,Deque<Snapshot>> HISTORY=new WeakHashMap<>();
-    private static final ThreadLocal<Boolean> FINISHING=ThreadLocal.withInitial(()->false);
-    public record Snapshot(ServerLevel level, Vec3 position, float yaw, float pitch, float health, long time) {}
+    public static final int CAP=33_550_336, RELEASE_TICKS=35*20, REBIRTH_COST=10_000;
+    static final String RELEASE_UNTIL="divine_release_until";
+    private static final String RELEASE_WAVE="divine_release_last_wave", FLOOR_CREDIT="resonant_seed_floor";
+    private static final int RELEASE_WAVE_INTERVAL=20, SEED_CAP=12, RESONANT_FLOOR=6;
+    private static final String CURSE_DUE="bodyfire_next", SCARS="recursion_count", HEALTH_GAIN="recursion_health_applied";
+    // One fuel is 0.00001 percentage points, or 0.0000001 of a hit.
+    private static final int KINDLING_PERCENT_SCALE=5;
+    private static final double KINDLING_PER_UNIT_RATE=Math.pow(10,KINDLING_PERCENT_SCALE+2);
+    public static final double INNATE_BONUS=0.20,INNATE_KNOCKBACK_RESISTANCE=0.20;
+    /** Native Curios head slot (「首饰」), not the vanilla helmet or offhand. */
+    public static final String SLOT="head";
+    static final String ROOT="starcrown_eternal_return";
+    private static final String FUEL="EternalKindling", AWAKENED="EternalAwakened";
+    private static final UUID ATTACK_SPEED=UUID.fromString("40de8c8a-7e16-46d0-a931-3d193ed19d62"),
+            KNOCKBACK=UUID.fromString("40de8c8a-7e16-46d0-a931-3d193ed19d63"),
+            INNATE_SPEED_ID=UUID.fromString("40de8c8a-7e16-46d0-a931-3d193ed19d64"),
+            INNATE_RESISTANCE_ID=UUID.fromString("40de8c8a-7e16-46d0-a931-3d193ed19d65"),
+            INNATE_TOUGHNESS_ID=UUID.fromString("40de8c8a-7e16-46d0-a931-3d193ed19d66"),
+            INNATE_ARMOR_ID=UUID.fromString("40de8c8a-7e16-46d0-a931-3d193ed19d67");
+    private static ResourceLocation id(String path){return new ResourceLocation(StarcrownDoll.ID,path);}
+    static final TagKey<DamageType> MAGIC=TagKey.create(Registries.DAMAGE_TYPE,id("eternal_magic_or_true"));
+    static final ResourceKey<DamageType> EMBERS=ResourceKey.create(Registries.DAMAGE_TYPE,id("eternal_embers"));
+    static final ResourceKey<DamageType> SKYFIRE=ResourceKey.create(Registries.DAMAGE_TYPE,id("eternal_skyfire"));
+    static final ResourceKey<DamageType> BODYFIRE=ResourceKey.create(Registries.DAMAGE_TYPE,id("eternal_bodyfire"));
+    private static final Set<ServerPlayer> REBIRTHING=Collections.newSetFromMap(new IdentityHashMap<>());
 
-    public static CompoundTag data(Player player) {
-        var root=player.getPersistentData();
-        if(!root.contains(ROOT))root.put(ROOT,new CompoundTag());
-        return root.getCompound(ROOT);
-    }
-    public static long now(ServerPlayer player) { return player.server.overworld().getGameTime(); }
-    public static ItemStack equipped(Player player) {
-        if(player.isSpectator()) return ItemStack.EMPTY;
-        return CuriosApi.getCuriosInventory(player).resolve().flatMap(h->h.getStacksHandler("head"))
-                .map(h->{for(int i=0;i<h.getStacks().getSlots();i++) {
-                    var stack=h.getStacks().getStackInSlot(i);
-                    if(stack.is(StarcrownDoll.ETERNAL_RETURN.get()))return stack;
-                }return ItemStack.EMPTY;}).orElse(ItemStack.EMPTY);
-    }
-    public static int kindling(ItemStack stack) { return stack.hasTag()?Math.max(0,Math.min(CAP,stack.getTag().getInt(FUEL))):0; }
-    public static boolean awakened(ItemStack stack) { return stack.hasTag()&&stack.getTag().getBoolean(AWAKENED); }
-    public static void setKindling(ItemStack stack, int amount) {
-        var tag=stack.getOrCreateTag();int clamped=Math.max(0,Math.min(CAP,amount));tag.putInt(FUEL,clamped);
-        if(clamped==CAP)tag.putBoolean(AWAKENED,true);
-    }
-    public static int burn(Player player,ItemStack halo,ItemStack offering) {
-        if(player.level().isClientSide || halo.isEmpty() || !halo.is(StarcrownDoll.ETERNAL_RETURN.get())
-                || offering.isEmpty() || offering.is(StarcrownDoll.ETERNAL_RETURN.get()))return 0;
-        int room=CAP-kindling(halo);
-        if(room<=0){player.displayClientMessage(Component.literal("柴薪已满"),true);return 0;}
-        long unit=KindlingValues.value(offering);
-        if(player instanceof ServerPlayer p && fatigue(p))unit=Math.max(1,unit/2);
-        int count=(int)Math.min(offering.getCount(),(room+unit-1)/unit);
-        int gain=(int)Math.min(room,count*unit);
-        offering.shrink(count);setKindling(halo,kindling(halo)+gain);
-        player.displayClientMessage(Component.literal("焚入柴薪 +"+gain),true);
-        if(player instanceof ServerPlayer p) { updateAttributes(p);EternalReturnNetwork.sync(p); }
-        return gain;
-    }
-    public static int tier(int fuel) {
-        return fuel>=CAP?5:fuel>=20_000_000?4:fuel>=10_000_000?3:fuel>=5_000_000?2:fuel>=1_000_000?1:0;
-    }
-    public static double healthPenalty(int tier) { return new double[]{0,.05,.10,.15,.25,.35}[tier]; }
-    public static double incomingPenalty(int tier) { return tier>=5?.15:tier==4?.10:tier==3?.05:0; }
-    public static boolean active(ServerPlayer p) { return data(p).getLong("active_until")>now(p); }
-    public static boolean fatigue(ServerPlayer p) { return data(p).getLong("fatigue_until")>now(p); }
-    public static boolean causalLocked(LivingEntity entity) {
-        return entity instanceof ServerPlayer p && data(p).getLong("causal_until")>now(p);
-    }
-    public static boolean noNaturalHealing(Player p) {
-        return p instanceof ServerPlayer sp && (fatigue(sp)||data(sp).getLong("no_heal_until")>now(sp));
-    }
-    private static void modifier(ServerPlayer p,Attribute type,UUID id,double amount,AttributeModifier.Operation op) {
-        var attribute=p.getAttribute(type);if(attribute==null)return;
-        var previous=attribute.getModifier(id);
-        if(previous!=null && previous.getAmount()==amount)return;
-        if(previous!=null)attribute.removeModifier(id);
-        if(amount!=0)attribute.addTransientModifier(new AttributeModifier(id,"Eternal return",amount,op));
-    }
-    public static void updateAttributes(ServerPlayer p) {
-        var halo=equipped(p);boolean worn=!halo.isEmpty();
-        float oldMax=p.getMaxHealth(), oldHealth=p.getHealth();
-        modifier(p,Attributes.MAX_HEALTH,HEALTH,worn?.4-healthPenalty(tier(kindling(halo))):0,AttributeModifier.Operation.MULTIPLY_BASE);
-        if(oldMax!=p.getMaxHealth() && oldHealth>0)
-            p.setHealth(Math.max(Math.min(.01f,p.getMaxHealth()),Math.min(p.getMaxHealth(),oldHealth/oldMax*p.getMaxHealth())));
-        modifier(p,Attributes.MOVEMENT_SPEED,SPEED,worn&&active(p)?.25:fatigue(p)?-.15:0,AttributeModifier.Operation.MULTIPLY_TOTAL);
-        modifier(p,Attributes.ATTACK_SPEED,ATTACK_SPEED,fatigue(p)?-.10:0,AttributeModifier.Operation.MULTIPLY_TOTAL);
-        modifier(p,Attributes.KNOCKBACK_RESISTANCE,KNOCKBACK,worn&&active(p)?1:0,AttributeModifier.Operation.ADDITION);
-    }
-    @SubscribeEvent public static void tick(TickEvent.PlayerTickEvent event) {
-        if(event.phase!=TickEvent.Phase.END || !(event.player instanceof ServerPlayer p))return;
-        long time=now(p);var d=data(p);boolean worn=!equipped(p).isEmpty();
-        if(d.getLong("active_until")>0 && (!worn || d.getLong("active_until")<=time)) {
-            if(worn && p.isAlive())finish(p);else stop(p);
+    public static CompoundTag data(Player p){
+        var persistent=p.getPersistentData();if(!persistent.contains(ROOT))persistent.put(ROOT,new CompoundTag());
+        var d=persistent.getCompound(ROOT);
+        if(!p.level().isClientSide && d.getInt("schema")<3){
+            if(!d.contains("recursions"))d.putInt("recursions",Math.min(CAP,Math.max(0,d.getInt("memory"))));
+            d.putInt("seeds",Math.max(0,Math.min(12,d.getInt("seeds"))));
+            // Historical turns were earned without dying: do not turn them into free HP or scars.
+            for(String old:new String[]{"savior_until","finale_ready","nearby_friends","seen_v2"})d.remove(old);
+            d.putInt("schema",3);
         }
-        if(d.getInt("scars")>0 && d.getLong("scars_until")<=time)d.putInt("scars",0);
-        if(d.getLong("combat_until")<=time) {d.putInt("seeds",0);d.remove("negative_records");}
-        updateAttributes(p);
-        if(worn && p.isAlive() && time%10==0)record(p);
-        else if(!worn)HISTORY.remove(p);
-        if(time%10==0 && (worn||d.getBoolean("client_worn")))EternalReturnNetwork.sync(p);
+        return d;
     }
-    private static boolean validTarget(ServerPlayer p,LivingEntity target) {
-        if(!target.isAlive()||target==p||target.isInvulnerable()||TwilightCrown.ally(p,target))return false;
-        if(target instanceof Player other)return !other.isCreative()&&!other.isSpectator()&&p.canHarmPlayer(other);
-        return TwilightCrown.hostile(p,target);
+    public static long now(ServerPlayer p){return p.server.overworld().getGameTime();}
+    static boolean functionalSlot(SlotContext context) {
+        return SLOT.equals(context.identifier()) && !context.cosmetic()
+                && context.entity() instanceof Player player && !player.isSpectator();
     }
-    private static void combat(ServerPlayer p,LivingEntity target) {
-        var d=data(p);long time=now(p);
-        if(d.getLong("combat_until")<=time)d.remove("negative_records");
-        d.putLong("combat_until",time+200);
-        if(target!=null)d.putUUID("target",target.getUUID());
-        int tier=tier(kindling(equipped(p)));
-        if(tier>0)negative(p,"kindling_health");
-        if(tier>=2)negative(p,"kindling_healing");
-        if(tier>=3)negative(p,"kindling_vulnerability");
-        if(d.getInt("scars")>0&&d.getLong("scars_until")>time)negative(p,"memory_scar");
-        if(fatigue(p))negative(p,"fatigue");
+    public static ItemStack equipped(Player player){
+        if(player.isSpectator())return ItemStack.EMPTY;
+        return CuriosApi.getCuriosInventory(player).resolve().flatMap(h->h.getStacksHandler(SLOT))
+                .map(h->{
+                    var slots=h.getStacks();
+                    for(int index=0;index<slots.getSlots();index++){
+                        var stack=slots.getStackInSlot(index);
+                        if(stack.is(StarcrownDoll.ETERNAL_RETURN.get()))return stack;
+                    }
+                    return ItemStack.EMPTY;
+                }).orElse(ItemStack.EMPTY);
     }
-    /** Once per second of successful direct combat damage; passive animals cannot supply seeds. */
-    private static void seed(ServerPlayer p,LivingEntity target) {
-        var d=data(p);combat(p,target);long time=now(p);
-        if(!active(p) && (!d.contains("last_seed")||time-d.getLong("last_seed")>=20)) {
-            d.putInt("seeds",Math.min(12,d.getInt("seeds")+1));d.putLong("last_seed",time);
+    static boolean bookWorn(Player p){
+        if(p.isSpectator())return false;
+        return CuriosApi.getCuriosInventory(p).resolve().map(h->{
+            for(var handler:h.getCurios().values()){
+                var slots=handler.getStacks(); // Never the cosmetic stacks.
+                for(int index=0;index<slots.getSlots();index++)if(slots.getStackInSlot(index).is(KindlingValues.BOOKS))return true;
+            }
+            return false;
+        }).orElse(false);
+    }
+    public static boolean resonant(Player p){return !equipped(p).isEmpty()&&bookWorn(p);}
+    // The historical offering discount and the old ring's book tint are independent of the new curses.
+    static boolean bookPresent(Player p){
+        for(var s:p.getInventory().items)if(s.is(KindlingValues.BOOKS))return true;
+        return p.getOffhandItem().is(KindlingValues.BOOKS)||bookWorn(p);
+    }
+    private static int clampKindling(int fuel){return Math.max(0,Math.min(CAP,fuel));}
+    public static int kindling(ItemStack s){return s.hasTag()?clampKindling(s.getTag().getInt(FUEL)):0;}
+    public static boolean awakened(ItemStack s){return s.hasTag()&&s.getTag().getBoolean(AWAKENED);}
+    /** Presentation only: max fuel opens the wings without entering the Savior state. */
+    public static boolean showsWings(ItemStack relic,boolean unbound){
+        return relic.is(StarcrownDoll.ETERNAL_RETURN.get()) && (unbound||kindling(relic)>=CAP);
+    }
+    public static void setKindling(ItemStack s,int value){int v=clampKindling(value);
+        s.getOrCreateTag().putInt(FUEL,v);if(v==CAP)s.getOrCreateTag().putBoolean(AWAKENED,true);}
+    public static double kindlingBonusRate(int fuel){return clampKindling(fuel)/KINDLING_PER_UNIT_RATE;}
+    /** Exact five fractional percent digits, even for one fuel, independent of locale. */
+    public static String kindlingBonusPercent(int fuel){
+        return BigDecimal.valueOf(clampKindling(fuel),KINDLING_PERCENT_SCALE).toPlainString()+"%";
+    }
+    private static int earnedSeeds(CompoundTag d){return Math.min(SEED_CAP,Math.max(0,d.getInt("seeds")));}
+    private static int floorCredit(CompoundTag d){
+        return d.contains(FLOOR_CREDIT) ? Math.max(0,Math.min(RESONANT_FLOOR,d.getInt(FLOOR_CREDIT)))
+                : Math.max(0,RESONANT_FLOOR-earnedSeeds(d));
+    }
+    // Record the virtual part on entering strict resonance. It never becomes real earned seeds.
+    private static void updateSeedFloor(CompoundTag d,boolean resonant){
+        if(!resonant)d.remove(FLOOR_CREDIT);
+        else if(!d.contains(FLOOR_CREDIT))d.putInt(FLOOR_CREDIT,floorCredit(d));
+    }
+    public static int seeds(Player p){return seeds(p,p.isAlive()&&!p.isRemoved()&&resonant(p));}
+    static int seeds(Player p,boolean resonant){
+        var d=data(p);int earned=earnedSeeds(d);
+        return resonant?Math.min(SEED_CAP,Math.max(RESONANT_FLOOR,earned+floorCredit(d))):earned;
+    }
+    /** Rendering predicate only. Never set the actual entity fire flag or alter the fire timer. */
+    public static boolean showBodyfire(Player p){
+        return p.isAlive()&&!p.isRemoved()&&!p.isCreative()&&!p.isSpectator()
+                &&!equipped(p).isEmpty()&&!bookWorn(p);
+    }
+    public static int turns(Player p){return Math.min(CAP,Math.max(0,data(p).getInt("recursions")));}
+    public static String scarBonusPercent(long n){
+        return BigDecimal.valueOf(Math.max(0,n),6).multiply(BigDecimal.valueOf(2)).toPlainString()+"%";
+    }
+    static void setTurns(Player p,long value){data(p).putInt("recursions",(int)Math.min(CAP,Math.max(0,value)));}
+    public static long scars(Player p){return Math.max(0,data(p).getLong(SCARS));}
+    public static double vulnerability(long count){return 1+Math.max(0,count)*0.00000002d;}
+    public static boolean active(ServerPlayer p){return p.isAlive()&&!equipped(p).isEmpty()&&data(p).getLong(RELEASE_UNTIL)>now(p);}
+    public static double skyfireDamage(double attack,double maxHealth,int fuel){
+        return (attack*3.5+maxHealth*.25)*(1+kindlingBonusRate(fuel));
+    }
+    private static final String DAMAGE_REMAINDER="seed_damage_remainder", HIT_REMAINDER="seed_hit_remainder";
+    private static boolean canEarnCombatSeeds(ServerPlayer p){
+        return !equipped(p).isEmpty() && seeds(p)<12;
+    }
+    /** Respect the explicit caster first. Some mods expose only a traceable projectile. Never infer a nearby owner. */
+    public static ServerPlayer combatOwner(DamageSource source){
+        Entity owner=source.getEntity();
+        if(owner==null)owner=source.getDirectEntity();
+        for(int i=0; i<8 && owner!=null; i++){
+            if(owner instanceof ServerPlayer player)return player;
+            if(!(owner instanceof TraceableEntity trace))return null;
+            Entity next=trace.getOwner();
+            if(next==owner)return null;
+            owner=next;
+        }
+        return null;
+    }
+    // Only the native health-write path invokes this, after damage has actually changed HP.
+    // Direct health costs, absorption, cancelled hits and the overkill portion are not damage dealt.
+    public static void onCombatHealthLost(LivingEntity victim,DamageSource source,double hpLost){
+        if(!(victim.level() instanceof ServerLevel) || !Double.isFinite(hpLost) || hpLost<=0
+                || source.is(DamageTypes.GENERIC_KILL))return;
+        var pOwner=combatOwner(source);
+        if(pOwner!=null && pOwner.level()==victim.level() && pOwner.isAlive()
+                && foeType(pOwner,victim) && canEarnCombatSeeds(pOwner)){
+            var d=data(pOwner);double saved=d.getDouble(DAMAGE_REMAINDER);
+            double total=(saved>=0 && saved<50 ? saved:0)+hpLost;
+            int earned=(int)Math.min(12,Math.floor(total/50));
+            d.putDouble(DAMAGE_REMAINDER,total%50);
+            if(earned>0)awardCombatSeeds(pOwner,earned);
+        }
+        if(victim instanceof ServerPlayer p && canEarnCombatSeeds(p)){
+            var d=data(p);int saved=d.getInt(HIT_REMAINDER);
+            int next=(saved>=0 && saved<5 ? saved:0)+1;
+            d.putInt(HIT_REMAINDER,next%5);
+            if(next==5)awardCombatSeeds(p,1);
         }
     }
-    public static double damageBonus(ServerPlayer p) {
-        var d=data(p);
-        return Math.min(2.5,.20+kindling(equipped(p))/1_000_000*.01+Math.min(30,d.getInt("memory"))*.01+(active(p)?.80:0));
-    }
-    @SubscribeEvent(priority=EventPriority.LOW)
-    public static void outgoing(LivingDamageEvent event) {
-        if(FINISHING.get() || event.getAmount()<=0 || !(event.getSource().getEntity() instanceof ServerPlayer p)
-                || equipped(p).isEmpty() || TwilightCrown.ally(p,event.getEntity()))return;
-        float amount=(float)(event.getAmount()*(1+damageBonus(p)));event.setAmount(amount);
-        var direct=event.getSource().getDirectEntity();
-        if(!validTarget(p,event.getEntity()) || direct!=p && !(direct instanceof Projectile projectile && projectile.getOwner()==p))return;
-        seed(p,event.getEntity());
-        if(active(p)) {
-            var d=data(p);float fraction=d.getBoolean("enhanced")?.35f:.25f;
-            float actual=Math.min(amount,event.getEntity().getHealth());
-            d.putFloat("stored",Math.min(d.getFloat("attack")*40,d.getFloat("stored")+actual*fraction));
-        }
-    }
-    @SubscribeEvent(priority=EventPriority.LOWEST)
-    public static void incoming(LivingDamageEvent event) {
-        if(event.getAmount()<=0 || !(event.getEntity() instanceof ServerPlayer p))return;
-        var d=data(p);boolean worn=!equipped(p).isEmpty();
-        int scars=d.getLong("scars_until")>now(p)?Math.min(5,d.getInt("scars")):0;
-        if(!worn && scars==0)return;
-        if(event.getSource().is(DamageTypeTags.BYPASSES_INVULNERABILITY))return;
-        double penalty=(worn?incomingPenalty(tier(kindling(equipped(p)))):0)+scars*.03;
-        float amount=(float)(event.getAmount()*(worn?.8:1)*(1+penalty));
-        if(worn && active(p)) {
-            float absorbed=Math.min(Math.max(0,d.getFloat("shield")),amount);
-            d.putFloat("shield",Math.max(0,d.getFloat("shield")-absorbed));amount-=absorbed;
-        }
-        event.setAmount(amount);
-        if(worn && event.getSource().getEntity() instanceof LivingEntity attacker && validTarget(p,attacker))combat(p,attacker);
-    }
-    @SubscribeEvent(priority=EventPriority.HIGHEST)
-    public static void immunity(LivingAttackEvent event) {
-        if(event.getEntity() instanceof ServerPlayer p && data(p).getLong("immune_until")>now(p)
-                && !event.getSource().is(DamageTypeTags.BYPASSES_INVULNERABILITY))event.setCanceled(true);
-    }
-    @SubscribeEvent(priority=EventPriority.LOW)
-    public static void healing(LivingHealEvent event) {
-        if(event.getEntity() instanceof ServerPlayer p && !equipped(p).isEmpty()
-                && tier(kindling(equipped(p)))>=2)event.setAmount(event.getAmount()*.9f);
-    }
-    public static void action(ServerPlayer p) {
-        if(equipped(p).isEmpty() || !p.isAlive() || p.isSpectator())return;
-        if(active(p)) {finish(p);return;}
-        var d=data(p);long time=now(p);
-        if(d.getLong("active_ready")>time) {message(p,"永劫回归冷却："+(d.getLong("active_ready")-time+19)/20+" 秒");return;}
-        if(d.getInt("seeds")<12) {message(p,"火种不足："+d.getInt("seeds")+" / 12");return;}
-        var halo=equipped(p);boolean free=d.getBoolean("free_enhanced")&&awakened(halo);
-        boolean enhanced=free||kindling(halo)>=10_000;
-        if(free)d.putBoolean("free_enhanced",false);else if(enhanced)setKindling(halo,kindling(halo)-10_000);
-        d.putInt("seeds",0);d.putBoolean("enhanced",enhanced);d.putFloat("stored",0);
-        d.putFloat("attack",(float)p.getAttributeValue(Attributes.ATTACK_DAMAGE));
-        d.putLong("active_ready",time+1800);d.putLong("active_until",time+(enhanced?400:320));
-        updateAttributes(p);d.putFloat("shield",p.getMaxHealth()*.4f);
-        message(p,enhanced?"永劫回归 · 柴薪燃尽，命途重燃":"永劫回归 · 轮转开启");EternalReturnNetwork.sync(p);
-    }
-    private static void message(ServerPlayer p,String text) {p.displayClientMessage(Component.literal(text),true);}
-    private static LivingEntity mainTarget(ServerPlayer p) {
-        var d=data(p);
-        if(d.hasUUID("target")) {
-            var target=p.serverLevel().getEntity(d.getUUID("target"));
-            if(target instanceof LivingEntity living && validTarget(p,living)&&p.distanceToSqr(living)<=32*32)return living;
-        }
-        return p.serverLevel().getEntitiesOfClass(LivingEntity.class,p.getBoundingBox().inflate(12),
-                e->validTarget(p,e)&&p.distanceToSqr(e)<=144).stream().min(Comparator.comparingDouble(p::distanceToSqr)).orElse(null);
-    }
-    public static void finish(ServerPlayer p) {
-        var d=data(p);if(d.getLong("active_until")==0)return;
-        LivingEntity main=mainTarget(p);
-        float total=(d.getFloat("attack")*8+d.getFloat("stored"))
-                *(1+(d.getBoolean("enhanced")?.5f:0)+(d.getBoolean("memory_finisher")?.5f:0));
-        stop(p);
-        if(main!=null) {
-            var extras=p.serverLevel().getEntitiesOfClass(LivingEntity.class,main.getBoundingBox().inflate(12),
-                    e->e!=main&&validTarget(p,e)&&e.distanceToSqr(main)<=144);
-            d.putBoolean("memory_finisher",false);
-            FINISHING.set(true);
-            try {
-                strike(p,main,total*(extras.isEmpty()?1:.7f));
-                if(!extras.isEmpty())for(var extra:extras)strike(p,extra,total*.3f/extras.size());
-            } finally {FINISHING.remove();}
-        }
+    private static void awardCombatSeeds(ServerPlayer p,int count){
+        var d=data(p);boolean activeBook=resonant(p);
+        updateSeedFloor(d,activeBook);
+        int gain=Math.min(count,SEED_CAP-seeds(p,activeBook));
+        if(gain<=0)return;
+        d.putInt("seeds",earnedSeeds(d)+gain);
         updateAttributes(p);EternalReturnNetwork.sync(p);
     }
-    private static void strike(ServerPlayer p,LivingEntity target,float amount) {
-        target.invulnerableTime=0;target.hurt(p.damageSources().playerAttack(p),amount);
+    public static int burn(Player p,ItemStack halo,ItemStack offering){return burn(p,halo,offering,1);}
+    public static int burn(Player p,ItemStack halo,ItemStack o,int requested){
+        if(!(p instanceof ServerPlayer sp)||!halo.is(StarcrownDoll.ETERNAL_RETURN.get())||o.isEmpty()
+                ||o.is(StarcrownDoll.ETERNAL_RETURN.get())||requested<=0)return 0;
+        int n=Math.min(requested,o.getCount()),fuel=kindling(halo);
+        var offering=KindlingValues.offering(o,bookPresent(p),n);
+        if(!offering.accepted())return 0;
+        int gain=Math.min(CAP-fuel,offering.kindling());
+        o.shrink(n);setKindling(halo,fuel+gain);p.getInventory().setChanged();
+        msg(sp,"offering",n,gain);updateAttributes(sp);EternalReturnNetwork.sync(sp);return gain;
     }
-    private static void stop(ServerPlayer p) {
-        var d=data(p);d.putLong("active_until",0);d.putFloat("shield",0);d.putFloat("stored",0);
-        d.putLong("fatigue_until",now(p)+400);negative(p,"fatigue");
+    private static void msg(Player p,String key,Object... args){p.displayClientMessage(Component.translatable("er.starcrowndoll."+key,args),true);}
+    static void modifier(ServerPlayer p,Attribute type,UUID id,double amount,AttributeModifier.Operation op){
+        var attr=p.getAttribute(type);if(attr==null)return;var old=attr.getModifier(id);
+        if(old!=null && old.getAmount()==amount && old.getOperation()==op)return;
+        if(old!=null)attr.removeModifier(id);
+        if(amount!=0)attr.addTransientModifier(new AttributeModifier(id,"Eternal Return",amount,op));
     }
-    public static boolean safe(ServerPlayer p,Vec3 position) {
-        var level=p.serverLevel();var pos=BlockPos.containing(position);
-        var box=p.getBoundingBox().move(position.subtract(p.position()));
-        return position.y>level.getMinBuildHeight()+1 && position.y<level.getMaxBuildHeight()-2
-                && level.hasChunkAt(pos)&&level.getWorldBorder().isWithinBounds(pos)
-                && level.getFluidState(pos).isEmpty()&&level.getFluidState(pos.above()).isEmpty()
-                && level.noCollision(p,box)&&level.getBlockState(pos.below()).isCollisionShapeFullBlock(level,pos.below())
-                && !level.getBlockState(pos.below()).is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)
-                && !level.getBlockState(pos.below()).is(net.minecraft.world.level.block.Blocks.CAMPFIRE)
-                && !level.getBlockState(pos.below()).is(net.minecraft.world.level.block.Blocks.SOUL_CAMPFIRE);
+    public static float armorForDamage(LivingEntity target,float vanilla){
+        if(!(target instanceof ServerPlayer p))return vanilla;
+        var armor=p.getAttribute(Attributes.ARMOR);
+        if(armor==null||armor.getModifier(INNATE_ARMOR_ID)==null)return vanilla;
+        double exact=armor.getValue();
+        // Do not override another mod's custom armour input or a stack just removed from its slot.
+        return vanilla==Math.floor(exact)&&exact!=vanilla&&!equipped(p).isEmpty()?(float)exact:vanilla;
     }
-    public static void record(ServerPlayer p) {
-        var history=HISTORY.computeIfAbsent(p,k->new ArrayDeque<>());long time=now(p);
-        history.removeIf(s->s.level()!=p.serverLevel()||s.time()<time-240);
-        if(safe(p,p.position()))history.addLast(new Snapshot(p.serverLevel(),p.position(),p.getYRot(),p.getXRot(),p.getHealth(),time));
+    private static void flight(ServerPlayer p,boolean worn){
+        CreativeFlightLease.update(p,CreativeFlightLease.Source.ETERNAL_RETURN,worn&&p.isAlive()&&!p.isRemoved());
     }
-    /** Called before vanilla's totem test; never handles /kill or bypass-invulnerability damage. */
-    public static boolean rewind(LivingEntity entity,DamageSource source) {
-        if(!(entity instanceof ServerPlayer p)||equipped(p).isEmpty()
-                ||source.is(DamageTypeTags.BYPASSES_INVULNERABILITY))return false;
-        var d=data(p);long time=now(p);
-        if(d.getLong("rewind_ready")>time || causalLocked(p))return false;
-        if(d.getLong("active_until")>0)finish(p);
-        p.stopRiding();p.stopFallFlying();
-        Snapshot selected=null;var history=HISTORY.get(p);
-        if(history!=null)for(var s:history)if(s.level()==p.serverLevel()&&s.time()<=time-120&&safe(p,s.position()))selected=s;
-        // If six seconds of safe history do not exist, retain the present safe location; no arbitrary cross-world teleport.
-        if(selected!=null)p.connection.teleport(selected.position().x,selected.position().y,selected.position().z,selected.yaw(),selected.pitch());
-        else if(!safe(p,p.position())) {
-            if(history!=null)for(var s:history)if(s.level()==p.serverLevel()&&safe(p,s.position()))selected=s;
-            if(selected!=null)p.connection.teleport(selected.position().x,selected.position().y,selected.position().z,selected.yaw(),selected.pitch());
+    public static void updateAttributes(ServerPlayer p){
+        var s=equipped(p);boolean worn=!s.isEmpty()&&p.isAlive()&&!p.isRemoved(), book=worn&&bookWorn(p);
+        flight(p,worn);
+        EternalResonance.update(p,worn,book);
+        updateSeedFloor(data(p),book);
+        // The resonance floor pays towards the skill only; preserve the old earned-seed attack speed.
+        modifier(p,Attributes.ATTACK_SPEED,ATTACK_SPEED,worn?earnedSeeds(data(p))*.01:0,AttributeModifier.Operation.MULTIPLY_TOTAL);
+        modifier(p,Attributes.KNOCKBACK_RESISTANCE,KNOCKBACK,worn&&active(p)?1:0,AttributeModifier.Operation.ADDITION);
+        modifier(p,Attributes.MOVEMENT_SPEED,INNATE_SPEED_ID,worn?INNATE_BONUS:0,AttributeModifier.Operation.MULTIPLY_TOTAL);
+        // Vanilla knockback resistance is a clamped 0–1 fraction, so add 20 percentage points.
+        modifier(p,Attributes.KNOCKBACK_RESISTANCE,INNATE_RESISTANCE_ID,worn?INNATE_KNOCKBACK_RESISTANCE:0,AttributeModifier.Operation.ADDITION);
+        modifier(p,Attributes.ARMOR,INNATE_ARMOR_ID,worn?INNATE_BONUS:0,AttributeModifier.Operation.MULTIPLY_TOTAL);
+        modifier(p,Attributes.ARMOR_TOUGHNESS,INNATE_TOUGHNESS_ID,worn?INNATE_BONUS:0,AttributeModifier.Operation.MULTIPLY_TOTAL);
+    }
+    static boolean foe(ServerPlayer p,LivingEntity e){return e.isAlive()&&foeType(p,e);}
+    // Also valid immediately after a lethal hit, when the target is already at zero HP.
+    private static boolean foeType(ServerPlayer p,LivingEntity e){return !e.isInvulnerable()&&e!=p&&!e.isSpectator()
+            &&!TwilightCrown.ally(p,e)&&(e instanceof Player other?!other.isCreative()&&p.canHarmPlayer(other):TwilightCrown.hostile(p,e));}
+
+    @SubscribeEvent public static void curioChanged(top.theillusivec4.curios.api.event.CurioChangeEvent event){
+        if(!(event.getEntity() instanceof ServerPlayer p))return;
+        boolean head=SLOT.equals(event.getIdentifier());
+        boolean haloChanged=head&&(event.getFrom().is(StarcrownDoll.ETERNAL_RETURN.get())
+                !=event.getTo().is(StarcrownDoll.ETERNAL_RETURN.get()));
+        boolean bookChanged=event.getFrom().is(KindlingValues.BOOKS)!=event.getTo().is(KindlingValues.BOOKS);
+        if(!haloChanged&&!bookChanged)return;
+        if(haloChanged&&equipped(p).isEmpty()){clearTransient(p);data(p).remove("was_worn");}
+        updateAttributes(p);EternalReturnNetwork.sync(p);
+    }
+
+    @SubscribeEvent public static void tick(TickEvent.PlayerTickEvent event){
+        if(event.phase!=TickEvent.Phase.END||!(event.player instanceof ServerPlayer p))return;
+        var s=equipped(p);boolean worn=!s.isEmpty()&&p.isAlive()&&!p.isRemoved();long t=now(p);var d=data(p);
+        flight(p,worn);
+        if(p.isAlive())refreshScars(p);
+        if(!worn){
+            if(d.getBoolean("was_worn")||d.contains(RELEASE_UNTIL)||d.contains(CURSE_DUE)||d.contains(FLOOR_CREDIT)){
+                clearTransient(p);d.remove("was_worn");updateAttributes(p);EternalReturnNetwork.sync(p);
+            } else if(t%20==0&&p.getInventory().items.stream().anyMatch(a->a.is(StarcrownDoll.ETERNAL_RETURN.get())))
+                EternalReturnNetwork.sync(p);
+            return;
         }
-        p.setHealth(Math.min(p.getMaxHealth(),Math.max(p.getMaxHealth()*.5f,selected==null?0:selected.health())));
-        p.deathTime=0;p.fallDistance=0;p.setDeltaMovement(Vec3.ZERO);p.hurtMarked=true;p.clearFire();
-        d.putLong("rewind_ready",time+3600);d.putLong("immune_until",time+40);d.putLong("causal_until",time+160);
-        d.putInt("memory",Math.min(30,d.getInt("memory")+1));
-        if(d.getInt("memory")==30)d.putBoolean("memory_finisher",true);
-        d.putInt("scars",Math.min(5,d.getInt("scars")+1));d.putLong("scars_until",time+12000);
-        if(awakened(equipped(p)))d.putBoolean("free_enhanced",true);
-        p.setAbsorptionAmount(0);d.putFloat("shield",0);
-        for(var effect:new ArrayList<>(p.getActiveEffects()))if(effect.getEffect().isBeneficial()) {
-            var shorter=effect.save(new CompoundTag());halveDuration(shorter);
-            p.removeEffect(effect.getEffect());var replacement=MobEffectInstance.load(shorter);
-            if(replacement!=null)p.addEffect(replacement);
+        boolean book=bookWorn(p);
+        boolean updated=!d.getBoolean("was_worn")||book!=d.getBoolean("worn_book");
+        d.putBoolean("was_worn",true);d.putBoolean("worn_book",book);
+        if(d.contains(RELEASE_UNTIL)&&d.getLong(RELEASE_UNTIL)<=t){
+            d.remove(RELEASE_UNTIL);d.remove(RELEASE_WAVE);updated=true;
         }
-        // Reapplying a shortened Absorption effect can grant absorption again; clear after all reapplications.
-        p.setAbsorptionAmount(0);
-        d.putLong("no_heal_until",time+200);negative(p,"rewind_cost");negative(p,"memory_scar");negative(p,"causal_lock");
-        HISTORY.remove(p);EternalReturnNetwork.rewind(p);
-        message(p,"永劫回归 · 记忆 "+d.getInt("memory")+" / 30");EternalReturnNetwork.sync(p);return true;
-    }
-    private static void halveDuration(CompoundTag tag) {
-        int duration=tag.getInt("Duration");if(duration>0)tag.putInt("Duration",Math.max(1,duration/2));
-        if(tag.contains("HiddenEffect"))halveDuration(tag.getCompound("HiddenEffect"));
-    }
-    /** Typed, bounded negative records reserved for the future Demiurge book. */
-    public static void negative(ServerPlayer p,String type) {
-        var d=data(p);if(d.getLong("combat_until")<=now(p))return;
-        var records=d.getCompound("negative_records");
-        if(records.size()<12||records.contains(type))records.putBoolean(type,true);
-        d.put("negative_records",records);
-    }
-    public static MobEffectInstance extendNegative(LivingEntity entity,MobEffectInstance effect) {
-        if(!(entity instanceof ServerPlayer p)||effect.getEffect().getCategory()!=net.minecraft.world.effect.MobEffectCategory.HARMFUL
-                ||effect.isInfiniteDuration())return effect;
-        var d=data(p);int scars=d.getLong("scars_until")>now(p)?Math.min(5,d.getInt("scars")):0;
-        if(scars<=0)return effect;
-        var tag=effect.save(new CompoundTag());extendDuration(tag,1+scars*.04);
-        negative(p,"harmful_effect");var extended=MobEffectInstance.load(tag);return extended==null?effect:extended;
-    }
-    private static void extendDuration(CompoundTag tag,double factor) {
-        int duration=tag.getInt("Duration");if(duration>0)tag.putInt("Duration",(int)Math.min(Integer.MAX_VALUE,Math.ceil(duration*factor)));
-        if(tag.contains("HiddenEffect"))extendDuration(tag.getCompound("HiddenEffect"),factor);
-    }
-    @SubscribeEvent public static void clone(PlayerEvent.Clone event) {
-        var old=event.getOriginal().getPersistentData();
-        if(old.contains(ROOT)) {
-            var d=old.getCompound(ROOT).copy();d.putLong("active_until",0);d.putFloat("shield",0);d.putFloat("stored",0);
-            d.putInt("seeds",0);d.remove("target");event.getEntity().getPersistentData().put(ROOT,d);
+        if(updated||t%10==0){updateAttributes(p);EternalReturnNetwork.sync(p);}
+        tickSkyfire(p,s,d,t);
+        EternalResonance.tickShield(p,book,t);
+        if(!d.contains(CURSE_DUE))d.putLong(CURSE_DUE,t+20);
+        if(t>=d.getLong(CURSE_DUE)){
+            d.putLong(CURSE_DUE,t+20);
+            if(book)EternalResonance.warm(p,t);
+            else if(!p.isCreative()){
+                // Make this actual HP loss; shields, armour, Resistance and healing amp don't intercept it.
+                p.setHealth(Math.max(0,p.getHealth()-1));
+                if(p.getHealth()<=0)p.die(damageSource(p.serverLevel(),BODYFIRE,null,null));
+            }
         }
-        HISTORY.remove(event.getOriginal());
     }
-    @SubscribeEvent public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
-        if(event.getEntity() instanceof ServerPlayer p) {if(data(p).getLong("active_until")>0)stop(p);HISTORY.remove(p);}
+
+    static DamageSource damageSource(ServerLevel level,ResourceKey<DamageType> key,Entity direct,Entity owner){
+        return new DamageSource(level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(key),direct,owner);
     }
-    @SubscribeEvent public static void dimension(PlayerEvent.PlayerChangedDimensionEvent event) {
-        if(event.getEntity() instanceof ServerPlayer p){if(data(p).getLong("active_until")>0)stop(p);HISTORY.remove(p);}
+    // Same post-armour/post-absorption final stage for ordinary damage, and an independent persistent scar factor.
+    @SubscribeEvent(priority=EventPriority.LOWEST) public static void damage(LivingDamageEvent e){
+        if(e.getAmount()<=0||e.getEntity().level().isClientSide||!legitimate(e.getSource()))return;
+        var source=e.getSource();double amount=e.getAmount();
+        var attacker=combatOwner(source);
+        if(!source.is(EMBERS)&&!source.is(SKYFIRE)&&!source.is(BODYFIRE)&&attacker!=null&&attacker.level()==e.getEntity().level()
+                &&e.getEntity()!=attacker&&!TwilightCrown.ally(attacker,e.getEntity())){
+            var s=equipped(attacker);
+            if(!s.isEmpty())amount*= (1+INNATE_BONUS)*(1+kindlingBonusRate(kindling(s)));
+        }
+        if(e.getEntity() instanceof ServerPlayer p){
+            var s=equipped(p);
+            if(!s.isEmpty())amount/=1+kindlingBonusRate(kindling(s));
+            amount*=vulnerability(scars(p));
+        }
+        e.setAmount((float)Math.min(Float.MAX_VALUE,amount));
     }
-    @SubscribeEvent(priority=EventPriority.HIGHEST) public static void totem(LivingUseTotemEvent event) {
-        if(causalLocked(event.getEntity()))event.setCanceled(true);
+    @SubscribeEvent public static void knockback(LivingKnockBackEvent e){
+        if(e.getEntity() instanceof ServerPlayer p&&active(p))e.setCanceled(true);
+    }
+    public static void action(ServerPlayer p){
+        if(!p.isAlive()||p.isSpectator())return;var s=equipped(p);if(s.isEmpty())return;var d=data(p);
+        if(active(p)){msg(p,"already_active");return;}
+        boolean book=bookWorn(p);
+        int available=seeds(p,book);
+        if(available<SEED_CAP){msg(p,"not_ready",available);return;}
+        d.putInt("seeds",0);
+        if(book)d.putInt(FLOOR_CREDIT,RESONANT_FLOOR);else d.remove(FLOOR_CREDIT);
+        d.putLong(RELEASE_UNTIL,now(p)+RELEASE_TICKS);d.putInt(RELEASE_WAVE,0);
+        dropSkyfire(p,s);
+        updateAttributes(p);msg(p,"transform");EternalReturnNetwork.sync(p);
+    }
+    private static void tickSkyfire(ServerPlayer p,ItemStack relic,CompoundTag d,long t){
+        // No implicit restart for an old saved transformation, no double wave or catches after a gap.
+        if(!d.contains(RELEASE_WAVE)||!d.contains(RELEASE_UNTIL))return;
+        long end=d.getLong(RELEASE_UNTIL);
+        if(t>=end)return;
+        long elapsed=RELEASE_TICKS-(end-t);
+        if(elapsed<RELEASE_WAVE_INTERVAL||elapsed%RELEASE_WAVE_INTERVAL!=0)return;
+        int wave=(int)(elapsed/RELEASE_WAVE_INTERVAL);
+        if(wave<=d.getInt(RELEASE_WAVE))return;
+        d.putInt(RELEASE_WAVE,wave);
+        dropSkyfire(p,relic);
+    }
+    private static void dropSkyfire(ServerPlayer p,ItemStack s){
+        double x=p.getX(), y=p.getY(), z=p.getZ(), radius=16;
+        var area=new AABB(x-radius,y-radius,z-radius,x+radius,y+radius,z+radius);
+        double damage=skyfireDamage(p.getAttributeValue(Attributes.ATTACK_DAMAGE),p.getMaxHealth(),kindling(s));
+        for(var target:p.serverLevel().getEntitiesOfClass(LivingEntity.class,area,e->!(e instanceof Player)&&foe(p,e)
+                &&Math.abs(e.getX()-x)<=radius&&Math.abs(e.getY()-y)<=radius&&Math.abs(e.getZ()-z)<=radius))
+            p.serverLevel().addFreshEntity(new SkyfireProjectileEntity(p.serverLevel(),p,target,damage));
+    }
+    // Logout/death never rolls back another mod's state or awards a free turn.
+    private static void clearTransient(ServerPlayer p){
+        var d=data(p);d.remove(RELEASE_UNTIL);d.remove(RELEASE_WAVE);d.remove(CURSE_DUE);d.remove("worn_book");
+        EternalResonance.removeShield(p);
+    }
+    static boolean legitimate(DamageSource source){
+        return !source.is(DamageTypes.GENERIC_KILL)&&!source.is(DamageTypes.FELL_OUT_OF_WORLD)
+                &&(!source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)||source.is(MAGIC));
+    }
+    private static boolean canRebirth(ServerPlayer p,DamageSource source){
+        return !p.isRemoved()&&!p.isCreative()&&!p.isSpectator()&&legitimate(source)&&kindling(equipped(p))>=REBIRTH_COST;
+    }
+    @SubscribeEvent(priority=EventPriority.LOWEST) public static void totem(LivingUseTotemEvent e){
+        // An eligible automatic rebirth uses its own fuel and never consumes the carried totem.
+        // If fuel is insufficient the ordinary vanilla/other-mod death flow remains available.
+        if(e.getEntity() instanceof ServerPlayer p && canRebirth(p,e.getSource()))e.setCanceled(true);
+    }
+    private static void refreshScars(ServerPlayer p){
+        long n=scars(p);
+        if(n<=0)return;
+        var effect=DivineEffects.SAMSARA_VULNERABILITY.get();
+        var current=p.getEffect(effect);
+        int shown=(int)Math.min(126,n-1); // Client packet amplifier is a byte; the real count is a long.
+        if(current==null||current.getAmplifier()!=shown||!current.isInfiniteDuration())
+            p.forceAddEffect(new net.minecraft.world.effect.MobEffectInstance(effect,-1,shown,false,false,true),null);
+    }
+    @SubscribeEvent(priority=EventPriority.LOWEST) public static void cleanse(MobEffectEvent.Remove e){
+        if(e.getEntity() instanceof ServerPlayer p&&p.isAlive()&&e.getEffect()==DivineEffects.SAMSARA_VULNERABILITY.get()&&scars(p)>0)
+            e.setCanceled(true);
+    }
+    static double baseHealthCap(){return ((RangedAttribute)Attributes.MAX_HEALTH).getMaxValue();}
+    private static boolean rebirth(ServerPlayer p,DamageSource cause){
+        if(!canRebirth(p,cause)||!REBIRTHING.add(p))return false;
+        try{
+            var relic=equipped(p);var d=data(p);var max=p.getAttribute(Attributes.MAX_HEALTH);
+            if(max==null)return false;
+            setKindling(relic,kindling(relic)-REBIRTH_COST);
+            long n=scars(p);d.putLong(SCARS,n==Long.MAX_VALUE?n:n+1);
+            setTurns(p,(long)turns(p)+1);
+            double before=max.getBaseValue(), after=Math.min(baseHealthCap(),before+2);
+            if(after>before){max.setBaseValue(after);d.putDouble(HEALTH_GAIN,d.getDouble(HEALTH_GAIN)+after-before);}
+            p.setHealth(p.getMaxHealth());p.deathTime=0;p.fallDistance=0;
+            refreshScars(p);
+            p.getInventory().setChanged();p.containerMenu.broadcastChanges();
+            msg(p,"rewound");EternalReturnNetwork.rewind(p);EternalReturnNetwork.sync(p);
+            return true;
+        } finally {REBIRTHING.remove(p);}
+    }
+    // Legacy integration points. The old curse no longer locks other mods' rescues or natural healing.
+    public static boolean causalLocked(LivingEntity e){return false;}
+    public static boolean noNaturalHealing(Player p){return false;}
+    @SubscribeEvent(priority=EventPriority.LOW) public static void clone(PlayerEvent.Clone e){
+        var original=e.getOriginal();var root=original.getPersistentData();
+        if(root.contains(ROOT)){
+            var d=root.getCompound(ROOT).copy();
+            for(String k:new String[]{RELEASE_UNTIL,RELEASE_WAVE,CURSE_DUE,"was_worn","worn_book","granted_flight"})d.remove(k);
+            EternalResonance.clearTag(d);
+            e.getEntity().getPersistentData().put(ROOT,d);
+            var old=original.getAttribute(Attributes.MAX_HEALTH);var target=e.getEntity().getAttribute(Attributes.MAX_HEALTH);
+            double gained=d.getDouble(HEALTH_GAIN);
+            // Vanilla persists the base attribute to disk, but can create a new instance on death.
+            // If an integration already copied the old base, do not apply the same increment again.
+            if(gained>0&&old!=null&&target!=null&&target.getBaseValue()!=old.getBaseValue())
+                target.setBaseValue(Math.min(baseHealthCap(),target.getBaseValue()+gained));
+        }
+    }
+    @SubscribeEvent(priority=EventPriority.LOWEST) public static void death(LivingDeathEvent e){
+        if(!(e.getEntity() instanceof ServerPlayer p))return;
+        if(rebirth(p,e.getSource())){e.setCanceled(true);return;}
+        clearTransient(p);flight(p,false);
+    }
+    @SubscribeEvent public static void login(PlayerEvent.PlayerLoggedInEvent e){
+        if(e.getEntity() instanceof ServerPlayer p){
+            updateAttributes(p);refreshScars(p);EternalReturnNetwork.forget(p);EternalReturnNetwork.sync(p);
+        }
+    }
+    @SubscribeEvent public static void logout(PlayerEvent.PlayerLoggedOutEvent e){
+        if(e.getEntity() instanceof ServerPlayer p){flight(p,false);clearTransient(p);EternalReturnNetwork.forget(p);}
+    }
+    @SubscribeEvent public static void respawn(PlayerEvent.PlayerRespawnEvent e){
+        if(e.getEntity() instanceof ServerPlayer p){updateAttributes(p);refreshScars(p);EternalReturnNetwork.forget(p);EternalReturnNetwork.sync(p);}
+    }
+    @SubscribeEvent public static void dimension(PlayerEvent.PlayerChangedDimensionEvent e){
+        if(e.getEntity() instanceof ServerPlayer p){updateAttributes(p);EternalReturnNetwork.sync(p);}
     }
 }
