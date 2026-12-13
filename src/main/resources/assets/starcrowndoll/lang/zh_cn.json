@@ -1,6 +1,7 @@
 {
   "item.starcrowndoll.eternal_love_book": "永爱之书·德缪歌",
   "subtitles.starcrowndoll.ea_draw_open": "王律之键发出共鸣",
+  "subtitles.starcrowndoll.ea_detonation": "天地乖离开辟之星在远方炸响",
   "subtitles.starcrowndoll.ea_draw_void": "低鸣下沉",
   "subtitles.starcrowndoll.ea_draw_flash": "白光迸响",
   "subtitles.starcrowndoll.ea_draw_break": "空间碎裂，乖离剑现身",
@@ -165,7 +166,7 @@
   "tooltip.starcrowndoll.ea.gates": "右键开启 %s 扇门。按住时每射一把就补一门，松手停止补门。移动准心可引导武器。",
   "entity.starcrowndoll.enkidu": "恩奇都",
   "tooltip.starcrowndoll.ea.retract": "潜行并对空右键：收回乖离剑，变回王律之键，并遣返恩奇都。",
-  "tooltip.starcrowndoll.ea.enuma": "长按右键蓄力 2 秒后开始吟唱，提前松开可取消。吟唱结束时发射光柱，持续 9.5 秒，每 tick 造成 300 点真实虚空伤害。",
+  "tooltip.starcrowndoll.ea.enuma": "长按右键蓄力 2 秒后吟唱，提前松开可取消。平举 Ea 释放风压，持续 9.5 秒，每刻造成 300 点真实虚空伤害。首次触壁贯通地形，发射 8.5 秒后在 1,000 格末端引爆。",
   "tooltip.starcrowndoll.bab_ilu": "长按右键 8 秒：拔出乖离剑并召唤恩奇都。松开取消。",
   "er.starcrowndoll.slot": "槽位：%s",
   "er.starcrowndoll.fuel": "柴薪  %s / 33,550,336",

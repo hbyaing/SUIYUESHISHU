@@ -23,6 +23,9 @@ public final class VfxClientConfig {
     public static final ForgeConfigSpec.DoubleValue EXCALIBUR_IMPACT_SHAKE=BUILDER
         .comment("Camera shake from nearby Excalibur block impacts. Set to 0 to disable.")
         .defineInRange("excaliburImpactShake",1.0,0.0,1.0);
+    public static final ForgeConfigSpec.DoubleValue EA_RELEASE_SHAKE=BUILDER
+        .comment("Shake on Ea release, sustained pressure and terminal detonation. Set to 0 to disable.")
+        .defineInRange("eaReleaseShake",1.0,0.0,1.0);
     public enum TooltipSkin { AUTO, FRAME, HOST }
     public static final ForgeConfigSpec.EnumValue<TooltipSkin> ETERNAL_RETURN_TOOLTIP = BUILDER
         .comment("Eternal Return tooltip only: AUTO respects custom colors and Legendary Tooltips; FRAME prefers the gold skin on the Forge pipeline; HOST keeps the pack's renderer entirely. None replace tooltip text.")

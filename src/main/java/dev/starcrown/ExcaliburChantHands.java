@@ -144,7 +144,7 @@ public final class ExcaliburChantHands {
                 player, renderer, arm, wrist, forward, side * roll * reach, scale);
     }
 
-    private static void drawArm(PoseStack pose, MultiBufferSource buffers, int light, LocalPlayer player,
+    static void drawArm(PoseStack pose, MultiBufferSource buffers, int light, LocalPlayer player,
                                 PlayerRenderer renderer, HumanoidArm arm, Vector3f wrist, Vector3f forward,
                                 float roll, float scale) {
         boolean right = arm == HumanoidArm.RIGHT;

@@ -27,6 +27,7 @@ public abstract class ExcaliburPlayerGrip {
         if (entity instanceof AbstractClientPlayer player &&
                 ((LivingEntityRenderer<?, ?>)(Object)this).getModel() instanceof PlayerModel<?> model) {
             ExcaliburGrip.settle(model, player, partial);
+            dev.starcrown.EaReleasePose.settle(model, player, partial);
         }
     }
 }

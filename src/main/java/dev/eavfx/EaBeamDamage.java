@@ -28,7 +28,7 @@ final class EaBeamDamage {
         var type = level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(VOID);
         var source = new DamageSource(type, owner, owner, origin);
         double radius = EaServer.BEAM_RADIUS * Math.min(1.0, length / 8.0);
-        // The centers of the rounded end caps stay one radius inside the visible beam.
+        // The existing capsule is the entity hit test only. The spiral uses its own terrain mask.
         Vec3 start = origin.add(axis.scale(radius));
         double axisLength = Math.max(0, length - 2 * radius);
         Set<LivingEntity> checked = new HashSet<>();

@@ -6,16 +6,18 @@ import net.minecraft.world.phys.Vec3;
 public record EaFrame(long id, int ownerId, Vec3 origin, Vec3 direction,
                       float charge, float releaseAge, float strength,
                       float maxLength, long seed) {
+    public static final int TRAVEL_TICKS=24;
     public boolean released() { return releaseAge >= 0; }
     public float blastAge() { return Math.max(0, releaseAge); }
 
-    /** Both the damage query and the rendered cylinder grow from the first release tick. */
+    /** Shared accelerating wavefront: no terrain contact or damage ahead of the visible effect. */
     public static float lengthAt(float releaseAge, float maxLength) {
         if (releaseAge < 0 || releaseAge >= EaAudioConfig.RELEASE_SOUND_TICKS) return 0;
-        return maxLength * Math.min(1, (releaseAge + 1) / 24f);
+        float t=Math.min(1,releaseAge/TRAVEL_TICKS);
+        return Math.min(maxLength,.75f+(maxLength-.75f)*t*(.08f+.92f*t));
     }
 
-    public float length() { return lengthAt(releaseAge, maxLength); }
+    public float length() { return lengthAt(releaseAge,maxLength); }
 
     public float fade() {
         if (!released()) return strength;

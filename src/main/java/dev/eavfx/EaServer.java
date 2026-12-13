@@ -24,10 +24,14 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid=StarcrownDoll.ID)
 public final class EaServer {
     public static final int BEAM_LENGTH=1000;
+    public static final int BLAST_RADIUS=25;
+    public static final int BLAST_TICKS=120;
     public static final double BEAM_RADIUS=3.5;
     public static final int CHARGE_TICKS = 40;
     public static final int RELEASE_TICKS = EaAudioConfig.RELEASE_SOUND_TICKS;
+    public static final int DETONATION_TICK = RELEASE_TICKS-20;
     public static final int CANCEL_TICKS = 8;
+    static final int PREPARE_TIMEOUT = 600;
     private static final Map<UUID, Cast> CASTS = new HashMap<>();
     private static long nextCastId = 1;
 
@@ -47,6 +51,9 @@ public final class EaServer {
         Vec3 direction;
         float maxLength = BEAM_LENGTH;
         EaTerrainCut terrain;
+        int steady;
+        boolean locked;
+        boolean detonated;
 
         Cast(ServerPlayer player, InteractionHand hand) {
             id = nextCastId++;
@@ -63,7 +70,25 @@ public final class EaServer {
 
         EaNetwork.CastPacket snapshot() {
             return new EaNetwork.CastPacket(entityId, id, phase, startTick, origin, direction, maxLength, seed,
-                    level.dimension().location(), chantTicks);
+                    level.dimension().location(), chantTicks, hand == InteractionHand.OFF_HAND);
+        }
+
+        void discardTerrain() {
+            if(terrain!=null){terrain.close();terrain=null;}
+        }
+
+        void plan(ServerPlayer player, boolean firing) {
+            Vec3 aim=player.getLookAngle().normalize();
+            Vec3 start=source(player,hand,aim);
+            if(terrain!=null && !terrain.matches(start,aim))discardTerrain();
+            if(start.distanceToSqr(origin)>1e-12 || aim.distanceToSqr(direction)>1e-16)steady=0;
+            direction=aim;
+            origin=start;
+            if(!player.getAbilities().mayBuild){discardTerrain();return;}
+            // Don't generate a new corridor on every frame while the player pans around.
+            if(!firing && ++steady<8)return;
+            if(terrain==null)terrain=new EaTerrainCut(id,level,start,aim,seed);
+            if(!firing)terrain.prepare(24);
         }
     }
 
@@ -88,20 +113,60 @@ public final class EaServer {
     }
 
     private static void fire(ServerPlayer player, Cast cast) {
+        // Latch the aim at the end of the chant. When a last-second turn needs new chunks,
+        // finish preparing them asynchronously before emitting the first visible frame.
+        if(!cast.locked){
+            cast.plan(player,true);
+            cast.locked=true;
+        }
+        if(cast.terrain!=null && !cast.terrain.ready())return;
         long now = cast.level.getGameTime();
         cast.phase = 1;
         cast.startTick = now;
-        cast.direction = player.getLookAngle().normalize();
-        cast.origin = source(player, cast.hand, cast.direction);
-        cast.terrain=new EaTerrainCut(cast.id,cast.level,cast.origin,cast.direction);
-        EaNetwork.sendToTrackingAndSelf(player, cast.snapshot());
         player.stopUsingItem();
-        damageBeam(player, cast, 0);
+        if(CASTS.get(player.getUUID())!=cast || cast.phase!=1)return;
+        EaNetwork.sendToTrackingAndSelf(player, cast.snapshot());
+        advanceRelease(player, cast, 0);
     }
 
-    private static void damageBeam(ServerPlayer owner, Cast cast, long age) {
+    private static void advanceRelease(ServerPlayer owner, Cast cast, long age) {
         float length = EaFrame.lengthAt(age, cast.maxLength);
+        if(!cast.detonated){
+            boolean end=age>=DETONATION_TICK;
+            try {
+                if(cast.terrain!=null && age<=EaFrame.TRAVEL_TICKS && cast.terrain.contact(owner,length,age)>=0)
+                    cast.terrain.carve(owner);
+                if(end && CASTS.get(owner.getUUID())==cast && cast.phase==1){
+                    cast.detonated=true;
+                    Vec3 target=cast.origin.add(cast.direction.scale(cast.maxLength));
+                    detonate(owner,cast,target);
+                }
+            } finally {
+                if(end)cast.discardTerrain();
+            }
+        }
+        if(CASTS.get(owner.getUUID())!=cast || cast.phase!=1)return;
         EaBeamDamage.apply(owner, cast.origin, cast.direction, length);
+    }
+
+    private static void detonate(ServerPlayer owner,Cast cast,Vec3 target){
+        // Vanilla resolves entity exposure and impulse over twice its explosion strength.
+        // Keep terrain separate: the protected sphere has an exact radius, no random rays.
+        var level=cast.level;
+        float strength=BLAST_RADIUS*.5f;
+        var blast=new net.minecraft.world.level.Explosion(level,owner,target.x,target.y,target.z,
+                strength,false,net.minecraft.world.level.Explosion.BlockInteraction.KEEP);
+        if(net.minecraftforge.event.ForgeEventFactory.onExplosionStart(level,blast))return;
+        EaNetwork.impact(owner,cast.id,level.getGameTime(),target,cast.direction,cast.seed);
+        if(target.y+BLAST_RADIUS<level.getMinBuildHeight() || target.y-BLAST_RADIUS>=level.getMaxBuildHeight()
+                || !level.getWorldBorder().isWithinBounds(BlockPos.containing(target)))return;
+        blast.explode();
+        for(ServerPlayer player:level.players()){
+            // Sync the vanilla impulse, without a duplicate generic explosion sound.
+            if(blast.getHitPlayers().containsKey(player))
+                player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket(player));
+        }
+        if(cast.terrain!=null)cast.terrain.burst(owner,target);
     }
 
     public static void interrupt(ServerPlayer player) {
@@ -112,6 +177,7 @@ public final class EaServer {
     public static void cancel(ServerPlayer player) {
         Cast cast = CASTS.get(player.getUUID());
         if (cast == null || cast.phase == 2) return;
+        cast.discardTerrain();
         if (cast.phase == 0 && player.serverLevel() == cast.level) {
             cast.direction = player.getLookAngle().normalize();
             cast.origin = source(player, cast.hand, cast.direction);
@@ -149,14 +215,13 @@ public final class EaServer {
             // The released beam is an immutable world-space cast, independent of the held stack.
             if (cast.phase == 1) {
                 if (age > 0 && age < RELEASE_TICKS) {
-                    damageBeam(player, cast, age);
+                    advanceRelease(player, cast, age);
                     if (CASTS.get(owner) != cast || cast.phase != 1) continue;
                 }
-                if(cast.terrain!=null&&cast.terrain.advance(player))cast.terrain=null;
-                if (age >= RELEASE_TICKS&&cast.terrain==null) CASTS.remove(owner);
+                if (age >= RELEASE_TICKS) { cast.discardTerrain(); CASTS.remove(owner); }
                 continue;
             }
-            if (!validOwner(player, cast)) {
+            if (!validOwner(player, cast) || age>CHARGE_TICKS+cast.chantTicks+PREPARE_TIMEOUT) {
                 cancel(player);
                 player.stopUsingItem();
                 continue;
@@ -166,6 +231,7 @@ public final class EaServer {
                 cancel(player);
                 player.stopUsingItem();
             } else if (age >= CHARGE_TICKS + cast.chantTicks) fire(player, cast);
+            else if(age >= Math.max(4,CHARGE_TICKS+cast.chantTicks-300))cast.plan(player,false);
         }
     }
 
@@ -175,8 +241,8 @@ public final class EaServer {
         Cast cast = CASTS.get(owner.getUUID());
         if (cast == null || cast.level != viewer.serverLevel()) return;
         long age = cast.level.getGameTime() - cast.startTick;
-        if (cast.phase == 2 || age >= (cast.phase == 0 ? CHARGE_TICKS + cast.chantTicks : RELEASE_TICKS)) return;
-        if (cast.phase == 0) {
+        if (cast.phase == 2 || age >= (cast.phase == 0 ? CHARGE_TICKS + cast.chantTicks + PREPARE_TIMEOUT : RELEASE_TICKS)) return;
+        if (cast.phase == 0 && !cast.locked) {
             cast.direction = owner.getLookAngle().normalize();
             cast.origin = source(owner, cast.hand, cast.direction);
         }

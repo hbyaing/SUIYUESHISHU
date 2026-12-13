@@ -17,7 +17,8 @@ import net.minecraftforge.common.util.BlockSnapshot;
 import net.minecraftforge.event.level.BlockEvent;
 
 /** Scorch only dry natural substrate directly under a freshly excavated, supported terrace. */
-final class ExcaliburImpactHeat {
+public final class ExcaliburImpactHeat {
+    private ExcaliburImpactHeat() {}
     private static final Direction[] SIDES = {Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST};
 
     static BlockState material(ServerLevel level, Vec3 hit, BlockPos pos, BlockState old) {
@@ -66,7 +67,12 @@ final class ExcaliburImpactHeat {
         return true;
     }
 
-    static void place(ServerLevel level, ServerPlayer owner, BlockPos pos, BlockState old, BlockState lining, int flags) {
+    /** Shared by both effects. The floor and all four sides must retain a source. */
+    public static boolean canContainLava(ServerLevel level, BlockPos pos) {
+        return solid(level,pos.below()) && sealedBasin(level,pos);
+    }
+
+    public static void place(ServerLevel level, ServerPlayer owner, BlockPos pos, BlockState old, BlockState lining, int flags) {
         var snapshot = BlockSnapshot.create(level.dimension(), level, pos);
         var event = new LiningPlace(snapshot, level.getBlockState(pos.below()), owner, lining);
         if (!MinecraftForge.EVENT_BUS.post(event) && level.getBlockState(pos) == old) level.setBlock(pos, lining, flags);

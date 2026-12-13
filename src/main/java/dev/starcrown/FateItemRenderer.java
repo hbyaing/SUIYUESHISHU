@@ -136,12 +136,15 @@ public final class FateItemRenderer extends BlockEntityWithoutLevelRenderer {
                         ^(owner.getUsedItemHand()==net.minecraft.world.InteractionHand.OFF_HAND));
                 float castAge=active&&stack.is(StarcrownDoll.EA.get())&&EaSkill.selected(stack)==EaSkill.ENUMA
                         ?dev.eavfx.EaClient.ageFor(owner):-1;
-                if(!context.firstPerson()&&castAge>=0){
+                var aim=EaReleasePose.forArm(owner,left,mc.getFrameTime());
+                if(!context.firstPerson() && aim!=null){
+                    EaReleasePose.thirdPerson(pose,aim);
+                }else if(!context.firstPerson()&&castAge>=0){
                     // The raised arm carries the grip; turn the blade upward in that hand.
                     pose.mulPose(Axis.XP.rotationDegrees(-90*FateClient.eaRaise(castAge)));
                 }
                 float ignition=cast!=null||previewBlade?0:FateClient.runeProgress(owner,stack,left,mc.getFrameTime());
-                drawHeldEa(pose,buffers,light,castAge,ignition);
+                drawHeldEa(pose,buffers,light,aim==null?castAge:aim.spinAge(),ignition);
                 if(castAge>=0 && eaTip!=null){
                     pose.pushPose();
                     try{

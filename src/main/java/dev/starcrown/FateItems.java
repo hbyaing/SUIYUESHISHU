@@ -122,6 +122,7 @@ public final class FateItems {
             }
             @Override public boolean applyForgeHandTransform(com.mojang.blaze3d.vertex.PoseStack pose,net.minecraft.client.player.LocalPlayer player,
                     net.minecraft.world.entity.HumanoidArm arm,ItemStack stack,float partial,float equip,float swing){
+                if(stack.is(StarcrownDoll.EA.get()))return EaReleasePose.firstPerson(pose,player,arm,stack,partial,equip);
                 return FateClient.handPose(pose,player,arm,stack,partial);
             }
         });

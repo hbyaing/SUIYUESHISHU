@@ -141,6 +141,7 @@ public final class FateClient {
     /** Keep the visible player hand in front of the black world mask, as in the reference. */
     @SubscribeEvent public static void hand(RenderHandEvent event){
         var mc=Minecraft.getInstance();var p=mc.player;if(p==null)return;
+        EaReleasePose.hand(event,p);
         var cast=CASTS.get(p.getUUID());if(cast==null)return;
         if((event.getHand()==net.minecraft.world.InteractionHand.OFF_HAND)!=cast.offhand())return;
         float age=age(cast,event.getPartialTick());if(age>=160)return;

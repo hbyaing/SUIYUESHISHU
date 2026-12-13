@@ -1,6 +1,7 @@
 {
   "item.starcrowndoll.eternal_love_book": "Book of Eternal Love · Demiurge",
   "subtitles.starcrowndoll.ea_draw_open": "Bab-ilu resonates",
+  "subtitles.starcrowndoll.ea_detonation": "Enuma Elish detonates",
   "subtitles.starcrowndoll.ea_draw_void": "A deep hum descends",
   "subtitles.starcrowndoll.ea_draw_flash": "White light cracks",
   "subtitles.starcrowndoll.ea_draw_break": "Space shatters as Ea appears",
@@ -165,7 +166,7 @@
   "tooltip.starcrowndoll.ea.gates": "Right-click to open %s gates. While held, each launch opens one replacement gate. Release to stop opening gates. Aim to guide the weapons.",
   "entity.starcrowndoll.enkidu": "Enkidu",
   "tooltip.starcrowndoll.ea.retract": "Sneak + right-click the air to restore the Key of the King's Law and dismiss your Enkidu.",
-  "tooltip.starcrowndoll.ea.enuma": "Hold use to charge Enuma Elish for 2 seconds and begin the chant. Release early to cancel. When the chant ends, the beam fires for 9.5 seconds, dealing 300 true void damage per tick.",
+  "tooltip.starcrowndoll.ea.enuma": "Hold use for 2 seconds to begin the chant. Release early to cancel. Ea fires for 9.5 seconds, dealing 300 true void damage per tick. First contact carves molten spiral grooves. The blast detonates 1,000 blocks away after 8.5 seconds.",
   "tooltip.starcrowndoll.bab_ilu": "Hold use for 8 seconds to draw Ea and summon Enkidu. Release to cancel.",
   "er.starcrowndoll.slot": "Slot: %s",
   "er.starcrowndoll.fuel": "Fuel  %s / 33,550,336",

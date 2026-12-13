@@ -17,7 +17,7 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class EaNetwork {
-    private static final String PROTOCOL = "5";
+    private static final String PROTOCOL = "6";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation("starcrowndoll", "ea_cast"), () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);
 
@@ -26,6 +26,37 @@ public final class EaNetwork {
     public static void register() {
         CHANNEL.registerMessage(0, CastPacket.class, CastPacket::encode, CastPacket::decode,
                 CastPacket::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(1, Impact.class, Impact::encode, Impact::decode,
+                Impact::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+    }
+
+    static void impact(ServerPlayer owner,long id,long start,Vec3 center,Vec3 axis,long seed){
+        var level=owner.serverLevel();
+        var event=new Impact(id,owner.getId(),start,center,axis,seed,level.dimension().location());
+        // Near the endpoint, the caster can be well beyond ordinary entity tracking.
+        for(var viewer:level.players()){
+            if(viewer==owner || viewer.position().distanceToSqr(center)<384*384)
+                CHANNEL.send(PacketDistributor.PLAYER.with(()->viewer),event);
+        }
+    }
+
+    record Impact(long id,int ownerId,long start,Vec3 center,Vec3 axis,long seed,ResourceLocation dimension){
+        private static void encode(Impact p,FriendlyByteBuf out){
+            out.writeLong(p.id);out.writeVarInt(p.ownerId);out.writeLong(p.start);
+            CastPacket.writeVector(out,p.center);CastPacket.writeVector(out,p.axis);
+            out.writeLong(p.seed);out.writeResourceLocation(p.dimension);
+        }
+        private static Impact decode(FriendlyByteBuf in){
+            return new Impact(in.readLong(),in.readVarInt(),in.readLong(),CastPacket.readVector(in),CastPacket.readVector(in),
+                    in.readLong(),in.readResourceLocation());
+        }
+        private static void handle(Impact p,Supplier<NetworkEvent.Context> supplier){
+            var ctx=supplier.get();
+            if(p.id>0 && CastPacket.finite(p.center) && CastPacket.finite(p.axis)
+                    && p.axis.lengthSqr()>.5 && p.axis.lengthSqr()<1.5)
+                ctx.enqueueWork(()->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,()->()->EaClient.impact(p)));
+            ctx.setPacketHandled(true);
+        }
     }
 
     public static void sendToTrackingAndSelf(ServerPlayer player, CastPacket packet) {
@@ -44,7 +75,7 @@ public final class EaNetwork {
     /** Phase 0: charging; 1: release/compression; 2: cancel with an 8 tick fade. */
     public record CastPacket(int entityId, long castId, int phase, long startTick,
                              Vec3 origin, Vec3 direction, float maxLength, long seed,
-                             ResourceLocation dimension, int chantTicks) {
+                             ResourceLocation dimension, int chantTicks, boolean offHand) {
         static void encode(CastPacket packet, FriendlyByteBuf out) {
             out.writeVarInt(packet.entityId);
             out.writeLong(packet.castId);
@@ -56,11 +87,13 @@ public final class EaNetwork {
             out.writeLong(packet.seed);
             out.writeResourceLocation(packet.dimension);
             out.writeVarInt(packet.chantTicks);
+            out.writeBoolean(packet.offHand);
         }
 
         static CastPacket decode(FriendlyByteBuf in) {
             return new CastPacket(in.readVarInt(), in.readLong(), in.readUnsignedByte(), in.readLong(),
-                    readVector(in), readVector(in), in.readFloat(), in.readLong(), in.readResourceLocation(), in.readVarInt());
+                    readVector(in), readVector(in), in.readFloat(), in.readLong(), in.readResourceLocation(),
+                    in.readVarInt(), in.readBoolean());
         }
 
         static void handle(CastPacket packet, Supplier<NetworkEvent.Context> contextSupplier) {

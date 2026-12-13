@@ -21,6 +21,10 @@
   "ea_chant": {
     "sounds": [{"name":"starcrowndoll:ea_chant","stream":true}]
   },
+  "ea_detonation": {
+    "subtitle": "subtitles.starcrowndoll.ea_detonation",
+    "sounds": [{"name":"starcrowndoll:ea_detonation"}]
+  },
   "ea_blast": {
     "sounds": [
       {"name":"starcrowndoll:ea_blast"}

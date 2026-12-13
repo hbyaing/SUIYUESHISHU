@@ -25,6 +25,7 @@ public class StarcrownDoll {
  public static final String ID="starcrowndoll";
  static final DeferredRegister<net.minecraft.sounds.SoundEvent> SOUNDS=DeferredRegister.create(ForgeRegistries.SOUND_EVENTS,ID);
  static final RegistryObject<net.minecraft.sounds.SoundEvent> EA_DRAW_OPEN=drawSound("ea_draw_open");
+    public static final RegistryObject<net.minecraft.sounds.SoundEvent> EA_DETONATION=drawSound("ea_detonation");
  static final RegistryObject<net.minecraft.sounds.SoundEvent> EA_DRAW_VOID=drawSound("ea_draw_void");
  static final RegistryObject<net.minecraft.sounds.SoundEvent> EA_DRAW_FLASH=drawSound("ea_draw_flash");
  static final RegistryObject<net.minecraft.sounds.SoundEvent> EA_DRAW_BREAK=drawSound("ea_draw_break");
