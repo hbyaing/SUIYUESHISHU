@@ -33,9 +33,9 @@ public final class EaNetwork {
     static void impact(ServerPlayer owner,long id,long start,Vec3 center,Vec3 axis,long seed){
         var level=owner.serverLevel();
         var event=new Impact(id,owner.getId(),start,center,axis,seed,level.dimension().location());
-        // Near the endpoint, the caster can be well beyond ordinary entity tracking.
+        // Observers of the caster need the terminal sound cue too. Keep one packet per viewer.
         for(var viewer:level.players()){
-            if(viewer==owner || viewer.position().distanceToSqr(center)<384*384)
+            if(viewer==owner || viewer.distanceToSqr(owner)<96*96 || viewer.position().distanceToSqr(center)<384*384)
                 CHANNEL.send(PacketDistributor.PLAYER.with(()->viewer),event);
         }
     }

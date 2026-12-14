@@ -29,8 +29,14 @@ import net.minecraftforge.fml.common.Mod;
 
 @Mod.EventBusSubscriber(modid = StarcrownDoll.ID)
 public final class ExcaliburItem extends SwordItem {
-    private static final String REVEALED = "ExcaliburRevealed";
+    private static final String LEGACY = "ExcaliburRevealed";
+    private static final String LIT = "ExcaliburLightUntil";
+    private static final String RITUAL = "ExcaliburInvocation";
+    private static final String FULL = "ExcaliburFullWind";
     public static final int WIND_CHARGE = 12;
+    public static final int STORM_CHARGE = 30;
+    public static final int TEMPEST_CHARGE = 60;
+    public static final int REVEAL_TICKS = 100;
     public static final int LIGHT_CHARGE = ExcaliburChant.PREPARE_TICKS + ExcaliburChant.DURATION;
     private static final int HOLD_DURATION = 72_000;
 
@@ -39,56 +45,104 @@ public final class ExcaliburItem extends SwordItem {
     }
 
     public static boolean isConcealed(ItemStack stack) {
-        return stack.getTag() == null || !stack.getTag().getBoolean(REVEALED);
+        return stack.getTag()==null || !stack.getTag().contains(LIT) && !invoking(stack);
     }
-
-    @Override
-    public boolean isDamageable(ItemStack stack) {
-        return false;
+    // 1 opens an already visible blade. 2 releases the sheath from the hilt towards the tip.
+    public static boolean invoking(ItemStack stack) {
+        return stack.getTag()!=null && stack.getTag().getByte(RITUAL)!=0;
     }
-
-    @Override
-    public boolean isFoil(ItemStack stack) {
-        // The vanilla glint pass would reveal the entire transparent wind shell.
-        return !isConcealed(stack) && super.isFoil(stack);
+    static boolean unsealing(ItemStack stack) {
+        return stack.getTag()!=null && stack.getTag().getByte(RITUAL)==2;
     }
-
-    @Override
-    public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
-        ItemStack stack = player.getItemInHand(hand);
-        if (!player.isAlive() || player.getCooldowns().isOnCooldown(this)) {
-            return InteractionResultHolder.fail(stack);
+    public static boolean guarding(ItemStack stack) {
+        return stack.getItem() instanceof ExcaliburItem && !invoking(stack);
+    }
+    public static boolean instant(ItemStack stack) {
+        return stack.getTag()!=null && stack.getTag().getBoolean(FULL);
+    }
+    static void markFull(ItemStack stack) { stack.getOrCreateTag().putBoolean(FULL,true); }
+    static void conceal(ItemStack stack) {
+        stack.removeTagKey(LEGACY);
+        stack.removeTagKey(LIT);
+        stack.removeTagKey(RITUAL);
+        stack.removeTagKey(FULL);
+    }
+    public static int windTier(int ticks) {
+        return ticks>=TEMPEST_CHARGE?3:ticks>=STORM_CHARGE?2:ticks>=WIND_CHARGE?1:0;
+    }
+    static void finishRitual(ServerPlayer p,ItemStack stack,boolean completed) {
+        stack.removeTagKey(RITUAL);
+        if (completed) stack.getOrCreateTag().putLong(LIT,ExcaliburCombat.now(p)+ExcaliburChant.AFTER_HIT_TICKS);
+        expire(p,stack);
+    }
+    private static void expire(ServerPlayer p,ItemStack sword) {
+        var tag=sword.getTag();
+        if (tag==null)return;
+        if (tag.contains(LEGACY)) sword.removeTagKey(LEGACY);
+        if (!invoking(sword) && tag.contains(LIT) && tag.getLong(LIT)<=ExcaliburCombat.now(p)) {
+            sword.removeTagKey(LIT);
+            if (p.getMainHandItem()==sword || p.getOffhandItem()==sword) ExcaliburEffects.reseal(p);
         }
-        if (player.isSecondaryUseActive()) {
+    }
+
+    @Override
+    public void inventoryTick(ItemStack stack,Level level,net.minecraft.world.entity.Entity bearer,int slot,boolean selected) {
+        if (!(bearer instanceof ServerPlayer p) || !stack.hasTag())return;
+        // A copy, dropped sword or old save must never inherit a live cast or a perfect guard.
+        if(p.getUseItem()!=stack) {
+            if (instant(stack)) stack.removeTagKey(FULL);
+            var hand=ExcaliburChant.activeHand(p);
+            if(invoking(stack) && (hand==null || p.getItemInHand(hand)!=stack)) stack.removeTagKey(RITUAL);
+        }
+        expire(p,stack);
+    }
+
+    @Override public boolean isDamageable(ItemStack stack) { return false; }
+    @Override public boolean isFoil(ItemStack stack) { return !isConcealed(stack) && !invoking(stack) && super.isFoil(stack); }
+
+    @Override
+    public InteractionResultHolder<ItemStack> use(Level level,Player player,InteractionHand hand) {
+        ItemStack stack=player.getItemInHand(hand);
+        if(!player.isAlive() || player.isSpectator() || AvalonItem.isSheltered(player)) return InteractionResultHolder.fail(stack);
+        // Lock the action on the initial click. Letting go of sneak never turns a chant into wind.
+        if(ExcaliburChant.activeHand(player)!=null) {
             if (player instanceof ServerPlayer server) {
                 ExcaliburChant.cancel(server);
-                boolean conceal = !isConcealed(stack);
-                stack.getOrCreateTag().putBoolean(REVEALED, !conceal);
-                server.getCooldowns().addCooldown(this, 8);
-                server.displayClientMessage(modeName(conceal), true);
-                ExcaliburEffects.toggle(server, conceal);
-            }
-            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
+                ExcaliburCombat.notice(server,"cancel");
+            } else if(level.isClientSide) ExcaliburChant.Client.blockUntilRelease(hand);
+            return InteractionResultHolder.sidedSuccess(stack,level.isClientSide);
         }
-        if (ExcaliburChant.activeHand(player) != null || player instanceof ServerPlayer server && AvalonItem.isSheltered(server)) {
+        boolean invoke=player.isSecondaryUseActive();
+        boolean dash=!invoke && player.isSprinting() && !player.isPassenger();
+        if(dash) {
+            if(player instanceof ServerPlayer p) {
+                if(ExcaliburCombat.remaining(p,ExcaliburCombat.Skill.BURST)>0)
+                    ExcaliburCombat.cooling(p,ExcaliburCombat.Skill.BURST);
+                else if(!ExcaliburCombat.dash(p)) ExcaliburCombat.notice(p,"blocked");
+            } else if(level.isClientSide) ExcaliburChant.Client.blockUntilRelease(hand);
+            return InteractionResultHolder.sidedSuccess(stack,level.isClientSide);
+        }
+        if (player instanceof ServerPlayer p) {
+            if(invoking(stack))stack.removeTagKey(RITUAL);
+            if(instant(stack))stack.removeTagKey(FULL);
+            expire(p,stack);
+            if(invoke && ExcaliburCombat.remaining(p,ExcaliburCombat.Skill.LIGHT)>0) {
+                ExcaliburCombat.cooling(p,ExcaliburCombat.Skill.LIGHT);
+                return InteractionResultHolder.fail(stack);
+            }
+            if(invoke) stack.getOrCreateTag().putByte(RITUAL,(byte)(isConcealed(stack)?2:1));
+            else if(ExcaliburCombat.counterReady(p)) markFull(stack);
+            ExcaliburEffects.startCharge(p,!invoke);
+        } else if(level.isClientSide && invoke && ExcaliburCombatClient.lightBlocked()) {
+            ExcaliburChant.Client.blockUntilRelease(hand);
             return InteractionResultHolder.fail(stack);
         }
         player.startUsingItem(hand);
-        if (player instanceof ServerPlayer server) {
-            ExcaliburEffects.startCharge(server, isConcealed(stack));
-        }
         return InteractionResultHolder.consume(stack);
     }
 
-    @Override
-    public int getUseDuration(ItemStack stack) {
-        return HOLD_DURATION;
-    }
-
-    @Override
-    public UseAnim getUseAnimation(ItemStack stack) {
-        return UseAnim.NONE;
-    }
+    @Override public int getUseDuration(ItemStack stack) { return HOLD_DURATION; }
+    @Override public UseAnim getUseAnimation(ItemStack stack) { return UseAnim.NONE; }
 
     @Override
     public void initializeClient(java.util.function.Consumer<net.minecraftforge.client.extensions.common.IClientItemExtensions> extensions) {
@@ -96,74 +150,69 @@ public final class ExcaliburItem extends SwordItem {
     }
 
     @Override
-    public void onUseTick(Level level, LivingEntity user, ItemStack stack, int remaining) {
-        if (!(user instanceof ServerPlayer player)) return;
-        if (!isConcealed(stack)) {
-            if (HOLD_DURATION - remaining + 1 == ExcaliburChant.PREPARE_TICKS) {
-                ExcaliburChant.begin(player, stack, player.getUsedItemHand());
-            }
-        } else if (HOLD_DURATION - remaining == WIND_CHARGE) {
-            player.displayClientMessage(Component.translatable("message.starcrowndoll.excalibur.ready"), true);
+    public void onUseTick(Level level,LivingEntity user,ItemStack stack,int remaining) {
+        if(!(user instanceof ServerPlayer p))return;
+        int age=HOLD_DURATION-remaining+1;
+        if(invoking(stack)) {
+            if(age==ExcaliburChant.PREPARE_TICKS) ExcaliburChant.begin(p,stack,p.getUsedItemHand());
+            return;
         }
+
     }
 
     @Override
-    public void releaseUsing(ItemStack stack, Level level, LivingEntity user, int remaining) {
-        if (!(user instanceof ServerPlayer player) || !player.isAlive() || AvalonItem.isSheltered(player)
-                || player.getItemInHand(player.getUsedItemHand()) != stack || player.getCooldowns().isOnCooldown(this)) return;
-        int held = HOLD_DURATION - remaining;
-        if (!isConcealed(stack)) {
-            // After the opening word the server owns the cast, even when the button is released.
-            if (held < ExcaliburChant.PREPARE_TICKS && ExcaliburChant.activeHand(player) == null) {
-                player.displayClientMessage(Component.translatable("message.starcrowndoll.excalibur.interrupted"), true);
+    public void releaseUsing(ItemStack stack,Level level,LivingEntity user,int remaining) {
+        if(!(user instanceof ServerPlayer p))return;
+        if(invoking(stack)) {
+            if(ExcaliburChant.activeHand(p)==null) {
+                finishRitual(p,stack,false);
+                ExcaliburCombat.notice(p,"interrupted");
             }
             return;
         }
-        if (held < WIND_CHARGE) {
-            player.displayClientMessage(Component.translatable("message.starcrowndoll.excalibur.interrupted"), true);
+        int tier=instant(stack)?3:windTier(HOLD_DURATION-remaining);
+        if(instant(stack))stack.removeTagKey(FULL);
+        if(!p.isAlive() || p.isSpectator() || AvalonItem.isSheltered(p) || p.getItemInHand(p.getUsedItemHand())!=stack || tier==0)return;
+        if(ExcaliburCombat.remaining(p,ExcaliburCombat.Skill.WIND)>0){
+            ExcaliburCombat.cooling(p,ExcaliburCombat.Skill.WIND);
             return;
         }
-        fire(player, stack, true);
+        ExcaliburCombat.spendCounter(p);
+        stack.getOrCreateTag().putLong(LIT,ExcaliburCombat.now(p)+REVEAL_TICKS);
+        ExcaliburCombat.cooldown(p,ExcaliburCombat.Skill.WIND);
+        p.causeFoodExhaustion(1F);
+        ExcaliburWindStrike.launch(p,tier);
+        ExcaliburCombat.notice(p,"wind");
     }
 
-    static void fire(ServerPlayer player, ItemStack stack, boolean wind) {
-        Level level = player.level();
-        Vec3 start = player.getEyePosition();
-        Vec3 direction = player.getLookAngle();
-        BlockHitResult hit = trace(player, start, start.add(direction.scale(wind ? 24 : 64)));
-        Vec3 end = hit.getLocation();
-        double radius = wind ? 1.4 : 2.0;
-        double length = start.distanceTo(end);
-        if (wind) stack.getOrCreateTag().putBoolean(REVEALED, true);
-        player.getCooldowns().addCooldown(stack.getItem(), wind ? 60 : 300);
-        player.causeFoodExhaustion(wind ? 1F : 4F);
-        int hitFlashes = 0;
-        for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, new AABB(start, end).inflate(radius))) {
-            if (!canStrike(player, target) || !withinBeam(player, target.getBoundingBox(), start, direction, length, radius)) continue;
-            if (!target.hurt(player.damageSources().playerAttack(player), wind ? 12F : 40F)) continue;
-            if (wind) {
-                target.knockback(1.5, player.getX() - target.getX(), player.getZ() - target.getZ());
-            } else if (hitFlashes < 8) {
-                ExcaliburEffects.beamHit(player, target.getBoundingBox().getCenter());
-                hitFlashes++;
-            }
+    static void releaseLight(ServerPlayer player) {
+        Vec3 start=player.getEyePosition(),direction=player.getLookAngle();
+        BlockHitResult hit=trace(player,start,start.add(direction.scale(64)));
+        Vec3 end=hit.getLocation();
+        double length=start.distanceTo(end);
+        ExcaliburCombat.cooldown(player,ExcaliburCombat.Skill.LIGHT);
+        player.causeFoodExhaustion(4F);
+        int flashes=0;
+        for(LivingEntity target:player.level().getEntitiesOfClass(LivingEntity.class,new AABB(start,end).inflate(2))) {
+            if(!canStrike(player,target) || !withinBeam(player,target.getBoundingBox(),start,direction,length,2))continue;
+            if(target.hurt(player.damageSources().playerAttack(player),40F) && flashes++<8)
+                ExcaliburEffects.beamHit(player,target.getBoundingBox().getCenter());
         }
-        ExcaliburEffects.release(player, wind, start, end, hit.getType() == HitResult.Type.BLOCK ? hit.getDirection() : null);
-        if (!wind && hit.getType() == HitResult.Type.BLOCK) ExcaliburTerrain.schedule(player, hit);
-        player.displayClientMessage(Component.translatable(wind ? "message.starcrowndoll.excalibur.wind"
-                : "message.starcrowndoll.excalibur.light"), true);
+        ExcaliburEffects.release(player,0,start,end,hit.getType()==HitResult.Type.BLOCK?hit.getDirection():null);
+        if(hit.getType()==HitResult.Type.BLOCK)ExcaliburTerrain.schedule(player,hit);
+        ExcaliburCombat.notice(player,"light");
     }
 
-    private static boolean canStrike(ServerPlayer player, LivingEntity target) {
-        if (!target.isAlive() || !target.isAttackable() || target.isInvulnerable() || DivineSeven.ally(player, target)) return false;
+    static boolean canStrike(ServerPlayer player, LivingEntity target) {
+        if (target==player || !target.isAlive() || !target.isAttackable() || target.isInvulnerable() || DivineSeven.ally(player, target)) return false;
         return !(target instanceof Player other) || (!other.isCreative() && !other.isSpectator() && player.canHarmPlayer(other));
     }
 
-    private static BlockHitResult trace(ServerPlayer player, Vec3 from, Vec3 to) {
+    static BlockHitResult trace(Player player, Vec3 from, Vec3 to) {
         return player.level().clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
     }
 
-    private static boolean withinBeam(ServerPlayer player, AABB box, Vec3 start, Vec3 direction, double length, double radius) {
+    static boolean withinBeam(ServerPlayer player, AABB box, Vec3 start, Vec3 direction, double length, double radius) {
         double center = box.getCenter().subtract(start).dot(direction);
         double extent = (Math.abs(direction.x) * box.getXsize() + Math.abs(direction.y) * box.getYsize()
                 + Math.abs(direction.z) * box.getZsize()) * .5;
@@ -192,9 +241,10 @@ public final class ExcaliburItem extends SwordItem {
                 || !(event.getRayTraceResult() instanceof EntityHitResult hit)
                 || !(hit.getEntity() instanceof ServerPlayer player) || !(event.getProjectile() instanceof AbstractArrow arrow)
                 || arrow.getOwner() == player || !(player.getUseItem().getItem() instanceof ExcaliburItem)
-                || !isConcealed(player.getUseItem())) return;
+                || !ExcaliburCombat.guarding(player)) return;
         Vec3 incoming = arrow.getDeltaMovement();
         if (incoming.normalize().dot(player.getLookAngle()) > -.5) return;
+        ExcaliburCombat.perfect(player);
         // Turn a frontal arrow or trident up and away. Keep its owner, pickup and loyalty behaviour.
         Vec3 outward = incoming.reverse().normalize().add(0, .65, 0).normalize();
         arrow.shoot(outward.x, outward.y, outward.z, (float) Math.min(2, incoming.length()), 0);
@@ -211,8 +261,7 @@ public final class ExcaliburItem extends SwordItem {
     @Override
     public void appendHoverText(ItemStack stack, Level level, List<Component> lines, TooltipFlag flag) {
         lines.add(modeName(isConcealed(stack)));
-        lines.add(Component.translatable("tooltip.starcrowndoll.excalibur.toggle").withStyle(ChatFormatting.GRAY));
-        lines.add(Component.translatable(isConcealed(stack) ? "tooltip.starcrowndoll.excalibur.wind"
-                : "tooltip.starcrowndoll.excalibur.light").withStyle(ChatFormatting.GRAY));
+        for (String key : List.of("wind","burst","light","cancel"))
+            lines.add(Component.translatable("tooltip.starcrowndoll.excalibur."+key).withStyle(ChatFormatting.GRAY));
     }
 }

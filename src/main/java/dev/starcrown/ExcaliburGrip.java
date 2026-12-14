@@ -74,7 +74,7 @@ public final class ExcaliburGrip {
             lead.xRot = -1.38F + .32F * Mth.clamp(model.head.xRot, -.6F, .6F) - .36F * raised - .65F * swing;
             float palmX = (right ? 1F : -1F) * (slim ? .5F : 1F);
             alignHands(lead, support, new Vector3f(lower).add(slimX, 0, 0), palmX, right);
-            if (!ExcaliburItem.isConcealed(stack)) {
+            if (ExcaliburItem.invoking(stack)) {
                 var leadRot = rotation(lead);
                 var shoulder = new Vector3f(lead.x, lead.y, lead.z);
                 var otherShoulder = new Vector3f(support.x, support.y, support.z);

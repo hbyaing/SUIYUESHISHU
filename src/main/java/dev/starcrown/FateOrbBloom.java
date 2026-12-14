@@ -14,7 +14,7 @@ import net.minecraftforge.fml.common.Mod;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.*;
 
-/** Only key-tip orbs contribute emission to the vanilla pipeline; never threshold the world color. */
+/** Only the analysis wires and key-tip orbs contribute emission after returning to the main target. */
 @Mod.EventBusSubscriber(modid=StarcrownDoll.ID,value=Dist.CLIENT)
 public final class FateOrbBloom {
     private record Draw(Matrix4f model,Matrix4f projection,float age){}
@@ -33,11 +33,12 @@ public final class FateOrbBloom {
             composite=new ShaderInstance(resources,FateItemRenderer.id("halo_composite"),DefaultVertexFormat.POSITION_TEX);
         }catch(Exception e){com.mojang.logging.LogUtils.getLogger().error("Fate orb shader unavailable",e);}
     }
-    public static void release(){for(var t:new TextureTarget[]{emission,horizontal,vertical,scene})if(t!=null)t.destroyBuffers();emission=horizontal=vertical=scene=null;if(quad!=null){quad.close();quad=null;}draws.clear();}
+    public static void release(){FateCircuit.release();for(var t:new TextureTarget[]{emission,horizontal,vertical,scene})if(t!=null)t.destroyBuffers();emission=horizontal=vertical=scene=null;if(quad!=null){quad.close();quad=null;}draws.clear();}
     private static void orb(Draw draw,boolean metadata){
         ShaderInstance program=metadata?source:visible;
         program.safeGetUniform("ModelViewMat").set(draw.model());program.safeGetUniform("ProjMat").set(draw.projection());
         program.safeGetUniform("Age").set(draw.age());program.safeGetUniform("Emission").set(metadata?1f:0f);
+        program.safeGetUniform("Remaining").set(FateCircuit.remaining(draw.age()));
         RenderSystem.setShader(()->program);
         if(quad==null){var b=new BufferBuilder(256);b.begin(VertexFormat.Mode.TRIANGLES,DefaultVertexFormat.POSITION_TEX);
         for(float[] p:new float[][]{{-1,-1},{1,-1},{1,1},{-1,-1},{1,1},{-1,1}})b.vertex(p[0],p[1],0).uv((p[0]+1)/2,(p[1]+1)/2).endVertex();
@@ -46,10 +47,11 @@ public final class FateOrbBloom {
     }
     @SubscribeEvent public static void frame(TickEvent.RenderTickEvent event){
         // A pack may be toggled between frames. Never replay a queue from a different pipeline.
-        if(event.phase==TickEvent.Phase.START)draws.clear();
+        if(event.phase==TickEvent.Phase.START){draws.clear();FateCircuit.begin();}
     }
-    private static boolean packOwnsFrame(){return ShaderPackCompat.active()||ShaderPackCompat.shadowPass();}
+    private static boolean packOwnsFrame(){return ShaderPackCompat.shadowPass() || !EaAtmosphere.mainTarget();}
     static void draw(Matrix4f model,Matrix4f projection,float age){
+        if(age>=FateCircuit.END)return;
         if(packOwnsFrame()){draws.clear();return;}
         if(source==null||visible==null)return;var d=new Draw(new Matrix4f(model),new Matrix4f(projection),age);
         RenderSystem.enableDepthTest();RenderSystem.depthMask(false);RenderSystem.enableBlend();RenderSystem.defaultBlendFunc();orb(d,false);draws.add(d);
@@ -63,6 +65,8 @@ public final class FateOrbBloom {
             targets(main);blit(main,scene,GL11.GL_COLOR_BUFFER_BIT|GL11.GL_DEPTH_BUFFER_BIT);
             clear(emission);blit(scene,emission,GL11.GL_DEPTH_BUFFER_BIT);emission.bindWrite(true);
             RenderSystem.enableDepthTest();RenderSystem.depthFunc(GL11.GL_LEQUAL);RenderSystem.depthMask(true);RenderSystem.disableCull();RenderSystem.disableBlend();
+            FateCircuit.emission();
+            RenderSystem.disableBlend();
             for(var d:draws)orb(d,true);
             int input=emission.getColorTextureId();
             for(int i=0;i<2;i++){

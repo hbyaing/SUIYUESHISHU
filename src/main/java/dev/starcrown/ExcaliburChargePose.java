@@ -34,12 +34,10 @@ public final class ExcaliburChargePose implements IClientItemExtensions {
         if (hand == null) {
             if (!player.isUsingItem()) return null;
             hand = player.getUsedItemHand();
-            // After automatic release vanilla can keep the use key down until the user lifts it.
-            if (player.getCooldowns().isOnCooldown(player.getItemInHand(hand).getItem())
-                    || player.getTicksUsingItem() > ExcaliburChant.PREPARE_TICKS + 10) return null;
+            if(!ExcaliburItem.invoking(player.getItemInHand(hand)))return null;
         }
         var stack = player.getItemInHand(hand);
-        return stack.getItem() instanceof ExcaliburItem && !ExcaliburItem.isConcealed(stack) ? hand : null;
+        return stack.getItem() instanceof ExcaliburItem && ExcaliburItem.invoking(stack) ? hand : null;
     }
 
     /** The other held item yields to either an accepted EX or an actively charging Invisible Air. */
@@ -47,7 +45,7 @@ public final class ExcaliburChargePose implements IClientItemExtensions {
         var hand = chantHand(player);
         if (hand != null) return hand;
         if (player.isAlive() && player.isUsingItem() && player.getUseItem().getItem() instanceof ExcaliburItem
-                && ExcaliburItem.isConcealed(player.getUseItem()))
+                && ExcaliburItem.guarding(player.getUseItem()))
             return player.getUsedItemHand();
         return null;
     }
@@ -68,17 +66,12 @@ public final class ExcaliburChargePose implements IClientItemExtensions {
         var hand = arm == player.getMainArm() ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
         var held = player.getItemInHand(hand);
         if (!(held.getItem() instanceof ExcaliburItem)) return false;
-        boolean gatheringWind = ExcaliburItem.isConcealed(held) && player.isUsingItem() && player.getUsedItemHand() == hand;
+        boolean gatheringWind = ExcaliburItem.guarding(held) && player.isUsingItem() && player.getUsedItemHand() == hand;
         if (!gatheringWind && chantHand(player) != hand) {
             placeFirstPersonSword(pose, arm, 0F, equip, swing);
             return true;
         }
         placeChargingSword(pose, player, arm, partial, equip);
-        if (gatheringWind) {
-            boolean left = arm == HumanoidArm.LEFT;
-            var context = left ? ItemDisplayContext.FIRST_PERSON_LEFT_HAND : ItemDisplayContext.FIRST_PERSON_RIGHT_HAND;
-            gatherOnBlade(pose, Minecraft.getInstance().renderBuffers().bufferSource(), player, held, context, left, partial);
-        }
         return true;
     }
 
@@ -128,11 +121,7 @@ public final class ExcaliburChargePose implements IClientItemExtensions {
         public void render(PoseStack pose, MultiBufferSource buffers, int light, AbstractClientPlayer player,
                            float limbSwing, float limbAmount, float partial, float age, float yaw, float pitch) {
             var hand = chantHand(player);
-            if (hand == null) {
-                if (!player.isUsingItem()) return;
-                hand = player.getUsedItemHand();
-                if (!ExcaliburItem.isConcealed(player.getItemInHand(hand))) return;
-            }
+            if (hand == null) return;
             var stack = player.getItemInHand(hand);
             if (!(stack.getItem() instanceof ExcaliburItem)) return;
             var arm = hand == InteractionHand.MAIN_HAND ? player.getMainArm() : player.getMainArm().getOpposite();
@@ -162,11 +151,7 @@ public final class ExcaliburChargePose implements IClientItemExtensions {
             float age = chargeAge(player, partial);
             // part_1 runs from OBJ y=.667382 to 1.710300 on x=z=.5. The item renderer subtracts .5.
             Vec3 root = bladePoint(pose, .167382F), tip = bladePoint(pose, 1.210300F);
-            if (ExcaliburItem.isConcealed(stack)) {
-                ExcaliburVisuals.windChargeAt(buffers, age, root, tip);
-            } else {
-                ExcaliburVisuals.chargeAt(buffers, age, root, tip, context.firstPerson(), player.getId());
-            }
+            ExcaliburVisuals.chargeAt(buffers, age, root, tip, context.firstPerson(), player.getId());
         } finally {
             pose.popPose();
         }

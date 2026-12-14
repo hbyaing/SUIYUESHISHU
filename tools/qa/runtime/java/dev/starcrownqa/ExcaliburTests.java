@@ -4,6 +4,8 @@ import dev.starcrown.AvalonItem;
 import dev.starcrown.DivineSeven;
 import dev.starcrown.EaSkill;
 import dev.starcrown.ExcaliburItem;
+import dev.starcrown.ExcaliburCombat;
+import dev.starcrown.ExcaliburCombat.Skill;
 import dev.starcrown.ExcaliburChant;
 import dev.starcrown.ExcaliburTerrain;
 import dev.starcrown.StarcrownDoll;
@@ -44,6 +46,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.event.TickEvent;
@@ -110,11 +113,8 @@ public final class ExcaliburTests {
             player.releaseUsingItem();
         }
 
-        void toggle() {
+        void sneak() {
             player.setShiftKeyDown(true);
-            sword.use(player.level(), player, MAIN);
-            player.setShiftKeyDown(false);
-            ticks(9);
         }
 
         Cow target(double x, double z) {
@@ -255,36 +255,129 @@ public final class ExcaliburTests {
             float before = target.getHealth();
             a.charge(ExcaliburItem.WIND_CHARGE - 1);
             h.assertTrue(before == target.getHealth() && ExcaliburItem.isConcealed(a.sword)
-                    && !a.player.getCooldowns().isOnCooldown(a.sword.getItem()), "early release consumes no charge or cooldown");
-            a.toggle();
-            h.assertTrue(!ExcaliburItem.isConcealed(ItemStack.of(a.sword.save(new CompoundTag()))), "revealed mode survives save/load");
+                    && ExcaliburCombat.remaining(a.player,Skill.LIGHT)==0, "early release consumes no charge or cooldown");
+            a.sneak();
+
             a.charge(PREPARE_TICKS - 1);
             h.assertTrue(before == target.getHealth() && ExcaliburChant.activeHand(a.player) == null
-                    && !a.player.getCooldowns().isOnCooldown(a.sword.getItem()),
+                    && ExcaliburCombat.remaining(a.player,Skill.LIGHT)==0,
                     "an early light release cannot fire");
             h.succeed();
         }
     }
 
-    @GameTest(template = "empty")
+    @GameTest(template = "empty",timeoutTicks=135)
     public static void strikeAirReleasesWind(GameTestHelper h) {
-        try (Arena a = new Arena(h, 80)) {
-            Cow near = a.target(0, 7);
-            Cow far = a.target(0, 22);
-            Cow outside = a.target(0, 26);
+        Arena a=new Arena(h,80);
+        Cow near=a.target(0,7),far=a.target(0,22),outside=a.target(0,26);
+        var hits=a.recordHitsOn(near);
+        a.charge(ExcaliburItem.WIND_CHARGE);
+        h.assertTrue(near.getHealth()==100 && far.getHealth()==100 && hits.isEmpty(),"wind cannot hit before its front travels");
+        h.assertTrue(!ExcaliburItem.isConcealed(a.sword) && ExcaliburCombat.remaining(a.player,Skill.WIND)==60
+                && ExcaliburCombat.remaining(a.player,Skill.LIGHT)==0,"release opens five seconds of light and only starts the wind clock");
+        h.runAfterDelay(6,()->{
+            h.assertTrue(near.getHealth()==88 && far.getHealth()==100 && hits.size()==1,"near target is struck before the far one");
+        });
+        h.runAfterDelay(13,()->{
+            h.assertTrue(near.getHealth()==88 && far.getHealth()==88 && outside.getHealth()==100 && hits.size()==1,
+                    "the moving wave strikes once and stops at twenty-four blocks");
             a.charge(ExcaliburItem.WIND_CHARGE);
-            h.assertTrue(near.getHealth() == 88 && far.getHealth() == 88,
-                    "wind hits both targets for 12, actual " + near.getHealth() + " / " + far.getHealth()
-                    + ", held=" + a.held + ", dir=" + a.player.getLookAngle() + ", eye=" + a.player.getEyePosition() + ", first=" + near.position()
-                    + ", obstruction=" + a.firstBlock + ", fired=" + !ExcaliburItem.isConcealed(a.sword));
-            h.assertTrue(near.getDeltaMovement().z > .5 && outside.getHealth() == 100, "wind pushes forward within 24 blocks");
-            h.assertTrue(!ExcaliburItem.isConcealed(a.sword) && a.player.getCooldowns().isOnCooldown(a.sword.getItem()),
-                    "wind reveals the blade and starts cooldown");
-            h.assertTrue(a.sword.use(a.player.level(), a.player, MAIN).getResult() == InteractionResult.FAIL,
-                    "switching mode cannot immediately bypass the wind cooldown");
-            a.ticks(60);
-            h.assertTrue(a.sword.use(a.player.level(), a.player, MAIN).getResult().consumesAction()
-                    && a.player.isUsingItem(), "casting becomes available after three seconds");
+            h.assertTrue(ExcaliburCombat.remaining(a.player,Skill.WIND)<60,"guards during cooldown cannot immediately fire again");
+        });
+        h.runAfterDelay(63,()->{
+            h.assertTrue(ExcaliburCombat.remaining(a.player,Skill.WIND)==0 && !ExcaliburItem.isConcealed(a.sword),"wind recovers before veil");
+        });
+        h.runAfterDelay(102,()->{
+            try(a) {
+                a.ticks(1);
+                h.assertTrue(ExcaliburItem.isConcealed(a.sword),"conceal automatically without a second action");
+                h.succeed();
+            }
+        });
+    }
+
+    @GameTest(template="empty",timeoutTicks=45)
+    public static void vortexThresholdsAndCover(GameTestHelper h) {
+        var a=new Arena(h,198,81);
+        var b=new Arena(h,210,99);
+        Cow medium=a.target(1.87,10),large=b.target(2.64,11),behind=b.target(0,19);
+        b.stone(b.player.blockPosition().offset(0,1,14));
+        h.assertTrue(ExcaliburItem.windTier(11)==0 && ExcaliburItem.windTier(12)==1 && ExcaliburItem.windTier(29)==1
+                && ExcaliburItem.windTier(30)==2 && ExcaliburItem.windTier(59)==2 && ExcaliburItem.windTier(60)==3,"all charge boundaries");
+        a.charge(30);b.charge(60);
+        h.runAfterDelay(13,()->{
+            try(a;b){
+                h.assertTrue(medium.getHealth()==84 && large.getHealth()==78 && behind.getHealth()==100,
+                        "tier 2 and 3 have different reach across the axis and stop at cover "+medium.getHealth()+" / "+large.getHealth()+" / "+behind.getHealth());
+                h.succeed();
+            }
+        });
+    }
+
+    @GameTest(template="empty")
+    public static void guardFacesAndPerfectWindow(GameTestHelper h) {
+        try(var a=new Arena(h,84,41);var b=new Arena(h,94,56);var rear=new Arena(h,84,75)){
+            for(var arena:List.of(a,b,rear)){
+                arena.player.setHealth(20);
+                arena.sword.use(arena.player.level(),arena.player,MAIN);
+            }
+            Cow one=a.target(0,2),two=b.target(0,2),three=rear.target(0,-2);
+            a.ticks(4);
+            b.ticks(5);
+            // Normal difficulty is not guaranteed in a headless game-test world.
+            a.player.hurt(a.player.damageSources().mobAttack(one),10);
+            b.player.hurt(b.player.damageSources().mobAttack(two),10);
+            rear.player.hurt(rear.player.damageSources().mobAttack(three),10);
+            h.assertTrue(a.player.getHealth()==20 && ExcaliburItem.instant(a.sword),"before 0.25s guard negates and primes");
+            float base=20-rear.player.getHealth();
+            h.assertTrue(base>0 && Math.abs((20-b.player.getHealth())-base*.4f)<.001f && !ExcaliburItem.instant(b.sword),"normal frontal damage reduction, HP "+b.player.getHealth()+" age "+b.player.getTicksUsingItem()+" full "+ExcaliburItem.instant(b.sword));
+            h.assertTrue(base>0 && !ExcaliburItem.instant(rear.sword),"rear attacks bypass the guard");
+            a.player.releaseUsingItem();
+            h.assertTrue(ExcaliburCombat.remaining(a.player,Skill.WIND)==60 && !ExcaliburItem.instant(a.sword),"perfect guard fires immediately on release");
+            h.succeed();
+        }
+    }
+
+    @GameTest(template="empty")
+    public static void dashStopsAtPaneAndEmpowersOneStrike(GameTestHelper h) {
+        try(var a=new Arena(h,129,61);var b=new Arena(h,132,88)){
+            var wall=a.player.blockPosition().offset(0,1,4);
+            a.place(wall,Blocks.GLASS_PANE);
+            Vec3 begin=a.player.position();
+            a.player.setSprinting(true);a.sword.use(a.player.level(),a.player,MAIN);
+            double moved=begin.distanceTo(a.player.position());
+            h.assertTrue(moved>2.5 && moved<4.5 && a.player.level().noCollision(a.player),"body sweep stops before even a thin pane "+moved);
+            h.assertTrue(ExcaliburCombat.remaining(a.player,Skill.BURST)==80 && ExcaliburCombat.remaining(a.player,Skill.WIND)==0
+                    && ExcaliburCombat.empowered(a.player),"only dash is on cooldown");
+            b.player.setXRot(-25);b.player.setSprinting(true);
+            Vec3 old=b.player.position();
+            b.sword.use(b.player.level(),b.player,MAIN);
+            h.assertTrue(b.player.getY()>old.y+2.5 && Math.abs(old.distanceTo(b.player.position())-7)<.01,"free air movement follows the gaze");
+            b.player.setXRot(0);
+            Cow close=b.target(0,2);
+            Cow inArc=b.target(0,4);
+            b.ticks(20);b.player.attack(close);
+            h.assertTrue(close.getHealth()<=82.1f && inArc.getHealth()==90 && !ExcaliburCombat.empowered(b.player),
+                    "one follow-up on primary and nearby entities "+close.getHealth()+" / "+inArc.getHealth());
+            b.player.setSprinting(true);
+            b.sword.use(b.player.level(),b.player,MAIN);
+            h.assertTrue(!ExcaliburCombat.empowered(b.player),"cooldown cannot refresh the empowered hit");
+            h.succeed();
+        }
+    }
+
+    @GameTest(template="empty")
+    public static void cancelRevealedCastAndKeepWindCooldown(GameTestHelper h) {
+        try (var a=new Arena(h,117,40)){
+            a.charge(12);
+            a.sneak();
+            a.charge(PREPARE_TICKS);
+            h.assertTrue(ExcaliburChant.activeHand(a.player)==MAIN,"a new EX begins during wind cooldown");
+            a.player.setShiftKeyDown(false);
+            a.sword.use(a.player.level(),a.player,MAIN);
+            h.assertTrue(ExcaliburChant.activeHand(a.player)==null && !ExcaliburItem.invoking(a.sword) && !ExcaliburItem.isConcealed(a.sword)
+                && ExcaliburCombat.remaining(a.player,Skill.LIGHT)==0 && ExcaliburCombat.remaining(a.player,Skill.WIND)>0,
+                "manual cancel restores a prior golden window but keeps the independent wind timer");
             h.succeed();
         }
     }
@@ -293,7 +386,7 @@ public final class ExcaliburTests {
     public static void lightBeamChecksCoverAndAllies(GameTestHelper h) {
         Arena a = new Arena(h, 100, 320);
         try {
-            a.toggle();
+            a.sneak();
             Cow near = a.target(0, 4);
             Cow far = a.target(0, 54);
             Cow protectedFriend = a.target(0, 9);
@@ -344,7 +437,7 @@ public final class ExcaliburTests {
                     h.assertTrue(protectedFriend.getHealth() == 100 && a.player.getHealth() == a.player.getMaxHealth(), "skips allies and caster");
                     h.assertTrue(a.player.serverLevel().getBlockState(wall).is(Blocks.STONE),
                             "wall remains in place during the beam's flight");
-                    h.assertTrue(ExcaliburChant.activeHand(a.player) == null && a.player.getCooldowns().isOnCooldown(a.sword.getItem()),
+                    h.assertTrue(ExcaliburChant.activeHand(a.player) == null && ExcaliburCombat.remaining(a.player,Skill.LIGHT)>0,
                             "completing the chant clears the state and applies cooldown");
                 } catch (Throwable failure) {
                     a.close();
@@ -395,7 +488,7 @@ public final class ExcaliburTests {
         a.place(floor.north(), Blocks.OBSIDIAN);
         a.place(floor.south(), Blocks.BEDROCK);
         a.place(floor.south(2), Blocks.BARREL);
-        a.toggle();
+        a.sneak();
         a.player.setXRot(90);
         a.charge(PREPARE_TICKS);
         h.runAfterDelay(IMPACT_TICK + 2, () -> {
@@ -426,7 +519,7 @@ public final class ExcaliburTests {
         BlockPos ceiling = a.player.blockPosition().above(8);
         for (BlockPos pos : List.of(ceiling, ceiling.above(15), ceiling.above(103), ceiling.below(25),
                 ceiling.below(25).east(24), ceiling.below(34))) a.stone(pos);
-        a.toggle();
+        a.sneak();
         a.player.setXRot(-90);
         a.charge(PREPARE_TICKS);
         h.runAfterDelay(IMPACT_TICK + 2, () -> {
@@ -469,7 +562,7 @@ public final class ExcaliburTests {
                     a.blocks.add(pos);
                 }
             }
-            a.toggle();
+            a.sneak();
             a.player.setXRot(90);
             a.charge(PREPARE_TICKS);
         }
@@ -575,7 +668,7 @@ public final class ExcaliburTests {
         var waterlogged = Blocks.OAK_SLAB.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED, true);
         a.player.level().setBlockAndUpdate(wet, waterlogged);
         for (BlockPos pos : List.of(wet.below(31), wet.below(32), wet.below(33), empty.below(32), empty.below(33))) a.stone(pos);
-        a.toggle();
+        a.sneak();
         a.player.setXRot(90);
         a.charge(PREPARE_TICKS);
         h.runAfterDelay(IMPACT_TICK + 1, () -> {
@@ -605,9 +698,9 @@ public final class ExcaliburTests {
         };
         MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, EntityMobGriefingEvent.class, grief);
         wind.charge(ExcaliburItem.WIND_CHARGE);
-        miss.toggle();
+        miss.sneak();
         miss.charge(PREPARE_TICKS);
-        denied.toggle();
+        denied.sneak();
         denied.charge(PREPARE_TICKS);
         h.runAfterDelay(IMPACT_TICK + 25, () -> {
             try (miss; wind; denied) {
@@ -628,13 +721,13 @@ public final class ExcaliburTests {
         Arena a = new Arena(h, -60);
         BlockPos wall = a.player.blockPosition().offset(0, 1, 12);
         a.stone(wall);
-        a.toggle();
+        a.sneak();
         a.charge(PREPARE_TICKS);
         boolean previous = ExcaliburTerrain.CARVE.get();
         ExcaliburTerrain.CARVE.set(false);
         h.runAfterDelay(IMPACT_TICK + 25, () -> {
             try (a) {
-                h.assertTrue(a.player.getCooldowns().isOnCooldown(a.sword.getItem())
+                h.assertTrue(ExcaliburCombat.remaining(a.player,Skill.LIGHT)>0
                         && a.player.level().getBlockState(wall).is(Blocks.STONE), "full cast with terrain disabled leaves the wall intact");
                 h.succeed();
             } finally {
@@ -651,7 +744,7 @@ public final class ExcaliburTests {
         logout.stone(first);
         changeWorld.stone(second);
         for (Arena arena : List.of(logout, changeWorld)) {
-            arena.toggle();
+            arena.sneak();
             arena.charge(PREPARE_TICKS);
         }
         h.runAfterDelay(SPOKEN_NAME_END_TICK + 2, () -> {
@@ -661,8 +754,8 @@ public final class ExcaliburTests {
         });
         h.runAfterDelay(IMPACT_TICK + 25, () -> {
             try (logout; changeWorld) {
-                h.assertTrue(logout.player.getCooldowns().isOnCooldown(logout.sword.getItem())
-                        && changeWorld.player.getCooldowns().isOnCooldown(changeWorld.sword.getItem()),
+                h.assertTrue(ExcaliburCombat.remaining(logout.player,Skill.LIGHT)>0
+                        && ExcaliburCombat.remaining(changeWorld.player,Skill.LIGHT)>0,
                         "both players finished firing before leaving");
                 h.assertTrue(logout.player.level().getBlockState(first).is(Blocks.STONE)
                         && changeWorld.player.level().getBlockState(second).is(Blocks.STONE),
@@ -707,7 +800,7 @@ public final class ExcaliburTests {
             server.setPvpAllowed(false);
             Cow inside = a.target(0, 62);
             Cow outside = a.target(0, 66);
-            a.toggle();
+            a.sneak();
             a.player.setYRot(90);
             a.sword.use(a.player.level(), a.player, MAIN);
             a.ticks(ExcaliburChant.PREPARE_TICKS);
@@ -740,7 +833,7 @@ public final class ExcaliburTests {
     public static void copiedOffhandSwordCannotContinueChant(GameTestHelper h) {
         Arena a = new Arena(h, 195);
         try {
-            a.toggle();
+            a.sneak();
             a.player.setItemInHand(MAIN, ItemStack.EMPTY);
             a.player.setItemInHand(OFF, a.sword);
             Cow target = a.target(0, 8);
@@ -766,7 +859,7 @@ public final class ExcaliburTests {
             h.runAfterDelay(ExcaliburChant.DURATION + 2, () -> {
                 try (a) {
                     h.assertTrue(ExcaliburChant.activeHand(a.player) == null && target.getHealth() == 100
-                            && !a.player.getCooldowns().isOnCooldown(a.sword.getItem()), "identical replacement cancels without firing or cooldown");
+                            && ExcaliburCombat.remaining(a.player,Skill.LIGHT)==0, "identical replacement cancels without firing or cooldown");
                     h.succeed();
                 }
             });
@@ -802,7 +895,7 @@ public final class ExcaliburTests {
         try {
             ItemStack sheath = a.sheath();
             Cow target = a.target(0, 2);
-            a.toggle();
+            a.sneak();
             a.player.addEffect(new MobEffectInstance(MobEffects.POISON, 80));
             a.sword.use(a.player.level(), a.player, MAIN);
             a.ticks(ExcaliburChant.PREPARE_TICKS);
@@ -818,6 +911,11 @@ public final class ExcaliburTests {
                     "sanctuary prevents both sword attacks and new casts");
             h.runAtTickTime(104, () -> {
                 try {
+                    AvalonItem.tick(new TickEvent.PlayerTickEvent(TickEvent.Phase.END,a.player));
+                    h.assertTrue(ExcaliburCombat.counterReady(a.player) && ExcaliburItem.isConcealed(a.sword),"Avalon restores wind and a free counter");
+                    a.player.setShiftKeyDown(false);
+                    a.charge(1);
+                    h.assertTrue(!ExcaliburCombat.counterReady(a.player) && ExcaliburCombat.remaining(a.player,Skill.WIND)>0,"counter is spent once on an immediate cast");
                     h.assertTrue(!AvalonItem.isSheltered(a.player) && a.player.hurt(a.player.damageSources().generic(), 3),
                             "ordinary damage resumes after five seconds");
                     h.assertTrue(sheath.use(a.player.level(), a.player, OFF).getResult() == InteractionResult.FAIL,
@@ -868,7 +966,7 @@ public final class ExcaliburTests {
     @GameTest(template = "empty")
     public static void sheathingPreservesTheOriginalBlade(GameTestHelper h) {
         try (Arena a = new Arena(h, 200)) {
-            a.toggle();
+            a.sneak();
             a.sword.setHoverName(Component.literal("Saber"));
             a.sword.enchant(Enchantments.SHARPNESS, 3);
             ItemStack expected = a.sword.copy();
@@ -891,7 +989,7 @@ public final class ExcaliburTests {
             a.ticks(12);
             sheath.use(a.player.level(), a.player, MAIN);
             h.assertTrue(!AvalonItem.isSheathed(sheath) && ItemStack.matches(expected, a.player.getOffhandItem()),
-                    "drawing restores the original name, enchantment and revealed state");
+                    "drawing restores the original name, enchantment and blade state");
             h.succeed();
         }
     }

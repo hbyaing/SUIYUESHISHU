@@ -91,7 +91,9 @@ public final class EaReleaseQa {
             w.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false,server);
             w.setDayTime(Long.getLong("ea.qa.time",12400L));
             w.setWeatherParameters(60000,0,false,false);
-            for(int x=-8;x<=8;x++)for(int z=-11;z<=5;z++){
+            // Keep the test platform behind the horizontal muzzle. At 300 blocks
+            // the growing pressure can touch the old platform before the rock wall.
+            for(int x=-8;x<=8;x++)for(int z=-11;z<=(ROCK?1:5);z++){
                 int r=Math.max(Math.abs(x),Math.abs(z+3));
                 var block=r==8?Blocks.POLISHED_BLACKSTONE_BRICKS:r==7?Blocks.CUT_SANDSTONE
                         :r==6?Blocks.POLISHED_DEEPSLATE:Blocks.SMOOTH_STONE;
@@ -115,7 +117,11 @@ public final class EaReleaseQa {
             for(Object v:((Map<?,?>)casts.get(null)).values()){
                 var f=v.getClass().getDeclaredField("packet");f.setAccessible(true);
                 var p=(EaNetwork.CastPacket)f.get(v);
-                if(p.phase()==1 && p.entityId()==mc.player.getId())return p.startTick();
+                if(p.phase()==1 && p.entityId()==mc.player.getId()){
+                    if(p.maxLength()!=300)throw new AssertionError("Unexpected Ea range "+p.maxLength());
+                    if(start==Long.MIN_VALUE)System.out.println("EA RELEASE range="+p.maxLength());
+                    return p.startTick();
+                }
             }
         } catch(ReflectiveOperationException e){throw new IllegalStateException(e);}
         return Long.MIN_VALUE;
@@ -147,7 +153,7 @@ public final class EaReleaseQa {
         if(!started){prepare(mc);return;}
         if(LIVE && ready && !shown){
             long window=mc.getWindow().getWindow();
-            GLFW.glfwSetWindowTitle(window,"Minecraft 1.20.1 · 以神戴冠 · Ea   "+(END?"千格落点  /  半径 25 格":"释放者视角"));
+            GLFW.glfwSetWindowTitle(window,"Minecraft 1.20.1 · 以神戴冠 · Ea   "+(END?"300 格落点  /  半径 25 格":"释放者视角"));
             GLFW.glfwShowWindow(window);
             GLFW.glfwFocusWindow(window);
             mc.mouseHandler.releaseMouse();
@@ -180,7 +186,7 @@ public final class EaReleaseQa {
             var id=mc.player.getUUID();
             server.execute(()->{
                 var p=server.getPlayerList().getPlayer(id);
-                p.teleportTo(p.serverLevel(),-42,119,967,-47,16);
+                p.teleportTo(p.serverLevel(),-42,119,267,-47,16);
                 p.getAbilities().flying=true;
                 p.onUpdateAbilities();
             });
@@ -211,8 +217,8 @@ public final class EaReleaseQa {
         Vec3 eye,aim;
         if(END && moved){
             double pan=smooth((t-140)/96.);
-            eye=new Vec3(-55,24,962).lerp(new Vec3(-37,41,939),pan);
-            aim=new Vec3(-.27,1.34,1001.68);
+            eye=new Vec3(-55,24,262).lerp(new Vec3(-37,41,239),pan);
+            aim=new Vec3(-.27,1.34,301.68);
         }else if(ROCK && (FILM || LIVE)){
             if(t<40){
                 double pan=smooth((t+21)/56);

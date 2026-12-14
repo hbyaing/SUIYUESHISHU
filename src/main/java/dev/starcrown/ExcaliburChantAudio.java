@@ -74,7 +74,7 @@ public final class ExcaliburChantAudio extends AbstractTickableSoundInstance {
 
     private void moveWith(Player player) {
         Vec3 origin = new Vec3(player.getX(), player.getEyeY() - .14, player.getZ());
-        Vec3 source = ExcaliburReleaseCamera.soundPosition(player, origin, false);
+        Vec3 source = ExcaliburReleaseCamera.chantPosition(player, origin);
         x = source.x;
         y = source.y;
         z = source.z;

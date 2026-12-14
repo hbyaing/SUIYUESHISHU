@@ -2,6 +2,7 @@ package dev.starcrown.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.starcrown.ExcaliburAirRefraction;
+import dev.starcrown.ExcaliburWindBlade;
 import dev.starcrown.ExcaliburChargePose;
 import dev.starcrown.ExcaliburChantHands;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -39,6 +40,7 @@ public abstract class ExcaliburAirHand {
     @Inject(method = {"renderItem", "m_269530_"}, at = @At("RETURN"), remap = false, require = 1)
     private void renderSwordHandAndLight(LivingEntity bearer, ItemStack stack, ItemDisplayContext context, boolean left,
                                     PoseStack pose, MultiBufferSource buffers, int light, CallbackInfo info) {
+        ExcaliburWindBlade.draw(bearer,stack,context,left,pose,buffers);
         if (context.firstPerson() && bearer instanceof LocalPlayer player && stack.getItem() instanceof ExcaliburItem) {
             ExcaliburChantHands.ordinaryGrip(pose, buffers, light, player, stack, context, left);
             ExcaliburChargePose.afterFirstPersonSword(pose, buffers, player, stack, context, left);

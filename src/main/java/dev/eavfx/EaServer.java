@@ -23,7 +23,7 @@ import net.minecraftforge.fml.common.Mod;
 
 @Mod.EventBusSubscriber(modid=StarcrownDoll.ID)
 public final class EaServer {
-    public static final int BEAM_LENGTH=1000;
+    public static final int BEAM_LENGTH=300;
     public static final int BLAST_RADIUS=25;
     public static final int BLAST_TICKS=120;
     public static final double BEAM_RADIUS=3.5;

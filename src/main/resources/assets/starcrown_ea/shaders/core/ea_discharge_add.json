@@ -1,0 +1,7 @@
+{
+  "vertex":"starcrown_ea:ea_tempest",
+  "fragment":"starcrown_ea:ea_discharge_add",
+  "attributes":["Position","UV0"],
+  "samplers":[{"name":"Sampler0"}],
+  "uniforms":[]
+}

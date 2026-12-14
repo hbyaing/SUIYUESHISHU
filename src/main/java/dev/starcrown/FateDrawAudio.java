@@ -8,11 +8,8 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
 import net.minecraft.sounds.SoundEvent;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
@@ -48,37 +45,9 @@ public final class FateDrawAudio {
         }
     }
 
-    private static final class HandSound extends AbstractTickableSoundInstance {
-        private final Player owner;
-        private final boolean offhand;
-
-        HandSound(Player owner, boolean offhand, SoundEvent event) {
-            super(event, SoundSource.PLAYERS, RandomSource.create());
-            this.owner = owner;
-            this.offhand = offhand;
-            updatePosition();
-        }
-
-        private void updatePosition() {
-            HumanoidArm arm = offhand ? owner.getMainArm().getOpposite() : owner.getMainArm();
-            double side = arm == HumanoidArm.RIGHT ? .32 : -.32;
-            double yaw = Math.toRadians(owner.getYRot());
-            x = owner.getX() - Math.cos(yaw) * side - Math.sin(yaw) * .30;
-            y = owner.getEyeY() - .16;
-            z = owner.getZ() - Math.sin(yaw) * side + Math.cos(yaw) * .30;
-        }
-
-        @Override public void tick() {
-            if (!owner.isAlive() || owner.isRemoved() || Minecraft.getInstance().level != owner.level()) {
-                stop();
-                return;
-            }
-            updatePosition();
-        }
-
-        void cancel(Minecraft mc) {
-            stop();
-            mc.getSoundManager().stop(this);
+    private static final class HandSound extends EaVoice {
+        HandSound(Player owner, SoundEvent event) {
+            super(owner,event,1f,24,RandomSource.create());
         }
     }
 
@@ -103,8 +72,10 @@ public final class FateDrawAudio {
             while (playback.next < CUES.size() && CUES.get(playback.next).tick() <= age) {
                 Cue cue = CUES.get(playback.next++);
                 // A viewer entering tracking range midway hears the upcoming cues on time.
-                if (age - cue.tick() > 4) continue;
-                HandSound sound = new HandSound(owner, cast.offhand(), cue.event().get());
+                // The owner's own draw can briefly stall during the very first geometry upload.
+                int tolerance=owner==mc.player ? (cue.tick()==0 ? 12 : 7) : 4;
+                if (age - cue.tick() > tolerance) continue;
+                HandSound sound = new HandSound(owner, cue.event().get());
                 playback.sounds.add(sound);
                 mc.getSoundManager().play(sound);
             }

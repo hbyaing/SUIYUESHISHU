@@ -62,6 +62,9 @@
       ]
     },
     {
+      "name":"Remaining","type":"float","count":1,"values":[1]
+    },
+    {
       "name": "Emission",
       "type": "float",
       "count": 1,

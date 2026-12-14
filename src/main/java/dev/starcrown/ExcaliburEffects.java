@@ -3,7 +3,6 @@ package dev.starcrown;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
@@ -20,7 +19,6 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.registries.RegistryObject;
 
 import java.util.Optional;
-import java.util.UUID;
 import java.util.function.Supplier;
 
 /** Authoritative audiovisual cues. Only server-supplied paths are sent to observers. */
@@ -29,14 +27,15 @@ final class ExcaliburEffects {
 
     static final int IMPACT_SHAKE_RANGE = 88;
     enum Kind {
-        VEIL(15), REVEAL(15), WIND(13), BEAM(ExcaliburChant.AFTER_HIT_TICKS), WIND_HIT(7), HIT(7), SANCTUARY(AvalonItem.DURATION), HEAL(20);
+        VEIL(15), REVEAL(15), WIND(24), BEAM(ExcaliburChant.AFTER_HIT_TICKS), WIND_HIT(7), HIT(7), SANCTUARY(AvalonItem.DURATION), HEAL(20),
+        DASH(11), AIR_CUT(7), GOLD_CUT(9), PARRY(9);
 
         final int ticks;
         Kind(int ticks) { this.ticks = ticks; }
     }
 
     enum Cue {
-        VEIL, REVEAL, WIND_CHARGE, CHARGE, WIND, BEAM, IMPACT, SLASH, SANCTUARY, HEAL,
+        VEIL, REVEAL, WIND_CHARGE, WIND, SLASH, SANCTUARY, HEAL,
         SOLID_IMPACT(IMPACT_SHAKE_RANGE);
 
         final RegistryObject<SoundEvent> sound;
@@ -50,24 +49,25 @@ final class ExcaliburEffects {
         }
     }
 
-    record Effect(Kind kind, ResourceLocation dimension, int owner, Vec3 start, Vec3 end, Direction hitFace) {
+    record Effect(Kind kind, ResourceLocation dimension, int owner, Vec3 start, Vec3 end, Direction hitFace, int strength) {
         static void encode(Effect e, FriendlyByteBuf b) {
             b.writeEnum(e.kind);
             b.writeResourceLocation(e.dimension);
             b.writeVarInt(e.owner);
+            b.writeByte(e.strength);
             writePoint(b, e.start);
             writePoint(b, e.end);
-            if (e.kind == Kind.BEAM) b.writeByte(e.hitFace == null ? -1 : e.hitFace.get3DDataValue());
+            if (e.kind == Kind.BEAM || e.kind == Kind.WIND) b.writeByte(e.hitFace == null ? -1 : e.hitFace.get3DDataValue());
         }
 
         static Effect decode(FriendlyByteBuf b) {
             var kind = b.readEnum(Kind.class);
             var dimension = b.readResourceLocation();
-            int owner = b.readVarInt();
-            Vec3 start = readPoint(b), end = readPoint(b);
-            int face = kind == Kind.BEAM ? b.readByte() : -1;
-            return new Effect(kind, dimension, owner, start, end,
-                    face >= 0 && face < 6 ? Direction.from3DDataValue(face) : null);
+            int owner=b.readVarInt(),strength=b.readUnsignedByte();
+            Vec3 start=readPoint(b),end=readPoint(b);
+            int face=kind==Kind.BEAM || kind==Kind.WIND?b.readByte():-1;
+            return new Effect(kind,dimension,owner,start,end,
+                    face>=0 && face<6 ? Direction.from3DDataValue(face):null,strength);
         }
 
         private static void writePoint(FriendlyByteBuf b, Vec3 v) {
@@ -90,9 +90,13 @@ final class ExcaliburEffects {
 
     static void register() {
         Cue.values(); // Register sound events while the mod's DeferredRegister is still open.
-        ExcaliburCameraSoundNetwork.register();
         SevenNetwork.CHANNEL.registerMessage(11, Effect.class, Effect::encode, Effect::decode,
                 Effect::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+    }
+
+    static void reseal(ServerPlayer p) {
+        Vec3 at=p.getEyePosition().add(p.getLookAngle().scale(.72)).add(0,-.19,0);
+        emit(p,Kind.VEIL,at,at);
     }
 
     static void toggle(ServerPlayer p, boolean concealed) {
@@ -102,10 +106,11 @@ final class ExcaliburEffects {
     }
 
     static void startCharge(ServerPlayer p, boolean wind) {
-        play(p, p.position(), wind ? Cue.WIND_CHARGE : Cue.CHARGE, wind ? .48f : .79f);
+        if (wind) play(p, p.position(), Cue.WIND_CHARGE, .48f);
     }
 
-    static void release(ServerPlayer p, boolean wind, Vec3 start, Vec3 end, Direction hitFace) {
+    static Vec3 release(ServerPlayer p, int power, Vec3 start, Vec3 end, Direction hitFace) {
+        boolean wind=power>0;
         Vec3 muzzle = start;
         double length = start.distanceTo(end);
         if (length >= 1) {
@@ -120,20 +125,23 @@ final class ExcaliburEffects {
                         ClipContext.Fluid.NONE, p)).getType() != HitResult.Type.MISS) muzzle = start;
             }
         }
-        emit(p, wind ? Kind.WIND : Kind.BEAM, muzzle, end, wind ? null : hitFace);
-        play(p, start, wind ? Cue.WIND : Cue.BEAM, wind ? 1.1f : 2.3f);
-        if (!wind && hitFace == null) play(p, end, Cue.IMPACT, 1.9f);
+        emit(p, wind ? Kind.WIND : Kind.BEAM, muzzle, end, hitFace,power);
+        if (wind) play(p, start, Cue.WIND, .99f+.11f*power);
+        return muzzle;
     }
 
-    static void solidImpact(ServerLevel level, UUID casterId, Vec3 point) {
-        var caster = level.getServer().getPlayerList().getPlayer(casterId);
-        if (caster != null && caster.level() == level) {
-            play(caster, point, Cue.SOLID_IMPACT, 1.0f);
-        } else {
-            float pitch = .98f + .04f * level.random.nextFloat();
-            level.playSound(null, point.x, point.y, point.z, Cue.SOLID_IMPACT.sound.get(),
-                    SoundSource.PLAYERS, 1.0f, pitch);
-        }
+    static void dash(ServerPlayer p,Vec3 from,Vec3 to) {
+        emit(p,Kind.DASH,from,to);
+        play(p,from,Cue.WIND,.72f);
+    }
+    static void parry(ServerPlayer p) {
+        Vec3 point=p.getEyePosition().add(p.getLookAngle().scale(1.12)).add(0,-.18,0);
+        emit(p,Kind.PARRY,p.getEyePosition(),point);
+        play(p,point,Cue.REVEAL,.56f);
+    }
+    static void slash(ServerPlayer p,Vec3 from,Vec3 to,boolean gold,boolean strong,boolean empty) {
+        emit(p,gold?Kind.GOLD_CUT:Kind.AIR_CUT,from,to,null,strong?2:1);
+        if(empty)play(p,from,Cue.SLASH,strong?.7f:.39f);
     }
 
     static void beamHit(ServerPlayer p, Vec3 hit) {
@@ -153,22 +161,20 @@ final class ExcaliburEffects {
 
     private static void play(ServerPlayer p, Vec3 pos, Cue cue, float volume) {
         float pitch = .98f + .04f * p.getRandom().nextFloat();
-        if ((cue == Cue.CHARGE || cue == Cue.BEAM || cue == Cue.IMPACT || cue == Cue.SOLID_IMPACT)
-                && ExcaliburCameraSoundNetwork.play(p, pos, cue.sound.get(), volume, pitch)) return;
         p.serverLevel().playSound(null, pos.x, pos.y, pos.z, cue.sound.get(), SoundSource.PLAYERS, volume, pitch);
     }
 
     private static void emit(ServerPlayer p, Kind kind, Vec3 start, Vec3 end) {
-        emit(p, kind, start, end, null);
+        emit(p, kind, start, end, null,0);
     }
 
-    private static void emit(ServerPlayer p, Kind kind, Vec3 start, Vec3 end, Direction hitFace) {
+    private static void emit(ServerPlayer p, Kind kind, Vec3 start, Vec3 end, Direction hitFace,int strength) {
         var level = p.serverLevel();
         Vec3 middle = start.lerp(end, .5);
-        double radius = (kind == Kind.BEAM && hitFace != null ? IMPACT_SHAKE_RANGE : 64)
+        double radius = (kind == Kind.BEAM ? IMPACT_SHAKE_RANGE : 64)
                 + start.distanceTo(end) * .5;
         var near = new PacketDistributor.TargetPoint(middle.x, middle.y, middle.z, radius, level.dimension());
         SevenNetwork.CHANNEL.send(PacketDistributor.NEAR.with(() -> near),
-                new Effect(kind, level.dimension().location(), p.getId(), start, end, hitFace));
+                new Effect(kind, level.dimension().location(), p.getId(), start, end, hitFace,strength));
     }
 }

@@ -1,4 +1,4 @@
-"""Build the public Excalibur charge cue from the mod's CC0 Kenney sound effects."""
+"""Recreate the legacy CC0 charge track separately, using a pre-1.20.79 sound folder."""
 
 import argparse
 from array import array
@@ -15,7 +15,7 @@ RATE = 48000
 FRAMES = 583369
 
 
-def stretch(ffmpeg, name, start, end, seconds, pitch, low, high):
+def stretch(folder, ffmpeg, name, start, end, seconds, pitch, low, high):
     """Keep the sample's pitch and length independently adjustable for a sustained swell."""
     tempo = (end - start) / (pitch * seconds)
     filters = [f"atrim=start={start}:end={end}", "asetpts=PTS-STARTPTS",
@@ -25,7 +25,7 @@ def stretch(ffmpeg, name, start, end, seconds, pitch, low, high):
         filters.append("atempo=0.5")
         tempo *= 2
     filters.append(f"atempo={tempo:.10f}")
-    raw = subprocess.check_output([ffmpeg, "-v", "error", "-nostdin", "-i", str(SOUNDS / (name + ".ogg")),
+    raw = subprocess.check_output([ffmpeg, "-v", "error", "-nostdin", "-i", str(folder / (name + ".ogg")),
                                    "-af", ",".join(filters), "-ac", "1", "-f", "f32le", "pipe:1"])
     samples = array("f")
     samples.frombytes(raw)
@@ -54,34 +54,41 @@ def add_layer(mix, start, end, samples, envelope, level):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ffmpeg", default="ffmpeg")
-    parser.add_argument("--output", type=Path, default=SOUNDS / "chant.ogg")
+    parser.add_argument("--source", type=Path, required=True,
+                        help="Archived directory containing charge.ogg, reveal.ogg and sanctuary.ogg")
+    parser.add_argument("--output", type=Path, required=True, help="Separate output file for the legacy mix")
     args = parser.parse_args()
+    if args.output.resolve().is_relative_to(SOUNDS.resolve()):
+        parser.error("Choose a destination outside the active Excalibur sounds directory.")
+    for name in ("charge.ogg", "reveal.ogg", "sanctuary.ogg"):
+        if not (args.source / name).is_file():
+            parser.error(f"Missing legacy sample: {name}")
     mix = array("f", [0]) * FRAMES
 
     # The lower charge rises first. A second register opens as the blade lifts.
-    first = stretch(args.ffmpeg, "charge", .09, .69, 5.77, .83, 65, 2400)
+    first = stretch(args.source, args.ffmpeg, "charge", .09, .69, 5.77, .83, 65, 2400)
     add_layer(mix, 0, 5.77, first, [(0, 0), (.13, .36), (.50, .53), (.88, .83),
                                     (.95, 1), (1, 0)], .125)
-    upper = stretch(args.ffmpeg, "sanctuary", .095, .42, 2.67, 1.10, 610, 5600)
+    upper = stretch(args.source, args.ffmpeg, "sanctuary", .095, .42, 2.67, 1.10, 610, 5600)
     add_layer(mix, 3.10, 5.77, upper, [(0, 0), (.48, .36), (.82, .91),
                                         (.92, 1), (1, 0)], .065)
 
     # The pause from 5.77 to 7.77 seconds contains no samples from any layer.
-    rising = stretch(args.ffmpeg, "charge", .085, .66, 3.83, 1.14, 90, 5100)
+    rising = stretch(args.source, args.ffmpeg, "charge", .085, .66, 3.83, 1.14, 90, 5100)
     add_layer(mix, 7.77, 11.60, rising, [(0, 0), (.05, .24), (.45, .47), (.86, .90),
                                           (.985, 1), (1, 0)], .17)
-    shimmer = stretch(args.ffmpeg, "sanctuary", .07, .34, 1.90, 1.32, 850, 6100)
+    shimmer = stretch(args.source, args.ffmpeg, "sanctuary", .07, .34, 1.90, 1.32, 850, 6100)
     add_layer(mix, 9.70, 11.60, shimmer, [(0, 0), (.57, .4), (.98, 1), (1, 0)], .065)
 
     # The sword's metal accent starts at the same tick as the separately played beam.
-    strike = stretch(args.ffmpeg, "reveal", .045, .52, FRAMES / RATE - 11.60, 1.05, 250, 7500)
+    strike = stretch(args.source, args.ffmpeg, "reveal", .045, .52, FRAMES / RATE - 11.60, 1.05, 250, 7500)
     add_layer(mix, 11.60, FRAMES / RATE, strike, [(0, 0), (.016, 1), (.48, .66), (1, 0)], .14)
 
     peak = max(abs(x) for x in mix)
     pcm = array("h", (round(x * min(1, .85 / max(peak, 1e-6)) * 32767) for x in mix))
     if sys.byteorder != "little":
         pcm.byteswap()
-    subprocess.run([args.ffmpeg, "-v", "error", "-y", "-nostdin", "-f", "s16le",
+    subprocess.run([args.ffmpeg, "-v", "error", "-n", "-nostdin", "-f", "s16le",
                     "-ar", str(RATE), "-ac", "1", "-i", "pipe:0", "-map_metadata", "-1",
                     "-c:a", "libvorbis", "-q:a", "6", "-fflags", "+bitexact", str(args.output)],
                    input=pcm.tobytes(), check=True)

@@ -1,5 +1,6 @@
 package dev.starcrown;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Camera;
@@ -9,7 +10,6 @@ import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
@@ -17,6 +17,8 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.client.event.ViewportEvent;
 import net.minecraftforge.event.level.LevelEvent;
+import net.minecraftforge.event.TickEvent;
+import net.minecraft.sounds.SoundSource;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.joml.Matrix4f;
@@ -30,10 +32,9 @@ import java.util.Map;
 
 @Mod.EventBusSubscriber(modid = StarcrownDoll.ID, value = Dist.CLIENT)
 public final class ExcaliburVisuals {
-    private static final int BAND = 0, RAY = 1, CRESCENT = 2, STAR = 3, GLOW = 4,
-            TWIRL = 5, RING = 6, BURST = 7, SCRATCH = 8, SIGIL = 9, GLINT = 10, SMOKE_RING = 11;
+    private static final int BAND = 0, STAR = 3, GLOW = 4, SCRATCH = 8, SIGIL = 9, GLINT = 10;
     private static final int GOLD = 0xffb431, IVORY = 0xfff6cb, AMBER = 0xf8851d,
-            AIR = 0xc8cdd1, PEARL = 0xf8fafb, MINT = 0xc6ffe0;
+            MINT = 0xc6ffe0;
     private static final double TAU = Math.PI * 2;
     private static final ResourceLocation ATLAS = new ResourceLocation(StarcrownDoll.ID, "textures/effect/excalibur.png");
     private static final RenderType MATERIAL = RenderType.entityTranslucentEmissive(ATLAS);
@@ -46,7 +47,64 @@ public final class ExcaliburVisuals {
     private static final Deque<Active> ACTIVE = new ArrayDeque<>();
     private static ClientLevel world;
 
-    private record Active(ExcaliburEffects.Effect cue, long born) {}
+    // A server time correction may skip or repeat several ticks on a busy
+    // client. Keep the short beam, sound and camera on one pause-aware clock.
+    private static long beamTicks;
+    static long beamClock() { return beamTicks; }
+
+    static final class Active {
+        private final ExcaliburEffects.Effect cue;
+        private final long born;
+        private boolean sounded;
+        private final ExcaliburWindBlast wave;
+
+        private static boolean local(ExcaliburEffects.Kind kind) {
+            return switch (kind) {
+                case BEAM, WIND, WIND_HIT, VEIL, REVEAL, DASH, AIR_CUT, GOLD_CUT, PARRY -> true;
+                default -> false;
+            };
+        }
+
+        Active(ExcaliburEffects.Effect cue, long born) {
+            this.cue = cue;
+            this.born = local(cue.kind()) ? beamTicks : born;
+            this.wave = cue.kind() == ExcaliburEffects.Kind.WIND ? new ExcaliburWindBlast(cue,world) : null;
+        }
+
+        ExcaliburEffects.Effect cue() { return cue; }
+        long born() { return born; }
+        long age(long worldTick) {
+            return (local(cue.kind()) ? beamTicks : worldTick) - born;
+        }
+
+        // The flash and its single, stationary sound use the same local beam clock.
+        // Each observer already has the server-clipped end point. No second packet,
+        // terrain change, camera offset or speed-of-sound delay can shift the cue.
+        void soundAtFlash(ClientLevel level, long now) {
+            if (sounded || cue.kind() != ExcaliburEffects.Kind.BEAM || now - born < HIT_CROWN_START) return;
+            sounded = true;
+            if (now - born >= RELEASE_VISUAL_TICKS) return;
+            Vec3 p = cue.end();
+            var listener = Minecraft.getInstance().gameRenderer.getMainCamera();
+            double range = ExcaliburEffects.IMPACT_SHAKE_RANGE;
+            if (listener.isInitialized() && listener.getPosition().distanceToSqr(p) > range * range) return;
+            level.playLocalSound(p.x, p.y, p.z, ExcaliburEffects.Cue.SOLID_IMPACT.sound.get(),
+                    SoundSource.PLAYERS, 1.85f, 1.0f, false);
+        }
+    }
+
+    @SubscribeEvent
+    public static void impacts(TickEvent.ClientTickEvent event) {
+        var mc = Minecraft.getInstance();
+        if (mc.level == null || mc.isPaused()) return;
+        if (event.phase == TickEvent.Phase.START) {
+            beamTicks++;
+        } else if (mc.level == world && !ACTIVE.isEmpty()) {
+            for (Active active : ACTIVE) active.soundAtFlash(mc.level, beamTicks);
+        }
+    }
+
+    static Iterable<Active> activeEffects(){return ACTIVE;}
 
     static void receive(ExcaliburEffects.Effect cue) {
         var level = Minecraft.getInstance().level;
@@ -65,6 +123,9 @@ public final class ExcaliburVisuals {
         if (world != level) {
             ACTIVE.clear();
             ExcaliburGroundSparks.clear();
+            SKY_FEET.clear();
+            ExcaliburRadiance.clear();
+            ExcaliburWindBlade.reset();
             world = level;
         }
     }
@@ -80,26 +141,84 @@ public final class ExcaliburVisuals {
         if (level == null) return;
         long tick = level.getGameTime();
         float partial = event.getPartialTick();
-        ACTIVE.removeIf(a -> tick - a.born >= (a.cue.kind() == ExcaliburEffects.Kind.BEAM
+        ACTIVE.removeIf(a -> a.age(tick) >= (a.cue.kind() == ExcaliburEffects.Kind.BEAM
                 ? RELEASE_VISUAL_TICKS : a.cue.kind().ticks));
-        Frame f = ExcaliburGroundSparks.draw(event, level, partial);
+        Frame f = pack ? null : ExcaliburGroundSparks.draw(event, level, partial);
         for (var active : ACTIVE) {
-            if (active.cue.kind() == ExcaliburEffects.Kind.BEAM) continue;
+            if (Active.local(active.cue.kind())) continue;
             if (f == null) f = new Frame(event, false);
-            draw(f, level, active, tick - active.born + partial, partial);
+            draw(f, level, active, active.age(tick) + partial, partial);
         }
         if (!pack && f != null) BUFFERS.endBatch(MATERIAL);
-        boolean ripples = ExcaliburGroundSparks.drawRipples(event, partial);
-        if (!pack && ripples) BUFFERS.endBatch(GROUND_RIPPLES);
-        Frame light = drawSkyCharges(event, level, partial);
-        for (var active : ACTIVE) {
-            if (active.cue.kind() != ExcaliburEffects.Kind.BEAM) continue;
-            if (light == null) light = new Frame(event, true);
-            draw(light, level, active, tick - active.born + partial, partial);
-        }
-        if (!pack && light != null) BUFFERS.endBatch(WORLD_LIGHT);
-        // Under a pack all three streams went into the level's own source during its entity phase.
+        boolean ripples = !pack && ExcaliburGroundSparks.drawRipples(event, partial);
+        if (ripples) BUFFERS.endBatch(GROUND_RIPPLES);
+        // The dawn pass resolves the sky before the luminous meshes, including with Oculus.
+        // Only non-beam item effects use the native pack entity stream.
         // Do not endBatch, clear a particles target, or bind Minecraft's main framebuffer here.
+    }
+
+    static boolean windActive() {
+        var local=Minecraft.getInstance().player;
+        if(local!=null && ExcaliburChant.activeHand(local)!=null)return true;
+        for (var a : ACTIVE) if (Active.local(a.cue.kind()) && a.cue.kind()!=ExcaliburEffects.Kind.BEAM) return true;
+        return false;
+    }
+
+    private static void drawAir(RenderLevelStageEvent event, ClientLevel level, float partial) {
+        ExcaliburWindMesh air=null;
+        var local=Minecraft.getInstance().player;
+        if(local!=null && ExcaliburChant.activeHand(local)!=null) {
+            air=new ExcaliburWindMesh(event);
+            ExcaliburCombatClient.preview(air,partial);
+        }
+        for (var a:ACTIVE) {
+            if (!Active.local(a.cue.kind()) || a.cue.kind()==ExcaliburEffects.Kind.BEAM) continue;
+            double age=a.age(level.getGameTime())+partial;
+            if(age<0 || age>=a.cue.kind().ticks) continue;
+            Vec3 p=a.cue.end();
+            if(event.getCamera().getPosition().distanceToSqr(p)>72*72) continue;
+            if(air==null)air=new ExcaliburWindMesh(event);
+            if(a.wave!=null) {
+                a.wave.draw(air,age);
+                continue;
+            }
+            var player=level.getEntity(a.cue.owner());
+            Vec3 d=player!=null?player.getViewVector(partial):new Vec3(0,0,1);
+            double t=age/a.cue.kind().ticks;
+            if(a.cue.kind()==ExcaliburEffects.Kind.DASH || a.cue.kind()==ExcaliburEffects.Kind.AIR_CUT ||
+                    a.cue.kind()==ExcaliburEffects.Kind.GOLD_CUT || a.cue.kind()==ExcaliburEffects.Kind.PARRY) {
+                ExcaliburActionFx.draw(air,a.cue,t);
+            } else if(a.cue.kind()==ExcaliburEffects.Kind.WIND_HIT) {
+                ExcaliburWindBlast.echo(air,p,d,t,.76,false,a.cue.owner());
+                for(int j=0;j<12;j++){
+                    Vec3 edge=air.f.right.scale(Math.cos(2.4*j)).add(air.f.up.scale(Math.sin(2.4*j)));
+                    air.fleck(p.add(edge.scale(.13+t*(.63+.34*ExcaliburWindMesh.seed(j)))),edge.scale(.18*(1-t)),
+                            .041,ExcaliburWindMesh.WHITE,1-t);
+                }
+            } else if(player!=null && event.getCamera().getPosition().distanceToSqr(p)>1.4) {
+                double phase=a.cue.kind()==ExcaliburEffects.Kind.VEIL?1-t:t;
+                ExcaliburWindBlast.echo(air,player.getPosition(partial).add(0,1,0),
+                        new Vec3(0,1,0),phase,1.27,false,a.cue.owner());
+            }
+        }
+        if(air!=null)BUFFERS.endBatch(ExcaliburWindMesh.AIR);
+    }
+
+    static void radiance(RenderLevelStageEvent event,ClientLevel level,float partial){
+        if(windActive())drawAir(event,level,partial);
+        // Alpha-sensitive glints and ripples must not be cut out by an opaque pack pass.
+        boolean pack=ShaderPackCompat.active();
+        Frame light=pack ? ExcaliburGroundSparks.draw(event,level,partial) : null;
+        for(var active:ACTIVE){
+            if(active.cue.kind()!=ExcaliburEffects.Kind.BEAM)continue;
+            double age=active.age(level.getGameTime())+partial;
+            if(age<0 || age>=BEAM_END)continue;
+            if(light==null)light=new Frame(event,true);
+            draw(light,level,active,age,partial);
+        }
+        if(light!=null)BUFFERS.endBatch(WORLD_LIGHT);
+        if(pack && ExcaliburGroundSparks.drawRipples(event,partial)) BUFFERS.endBatch(GROUND_RIPPLES);
+        ExcaliburRadiance.draw(event,level,partial);
     }
 
     private static void draw(Frame f, ClientLevel level, Active active, double age, float partial) {
@@ -108,32 +227,12 @@ public final class ExcaliburVisuals {
         switch (e.kind()) {
             case BEAM -> {
                 if (age < BEAM_END) beam(f, e.start(), e.end(), age);
-                impact(f, e, age);
             }
-            case WIND -> wind(f, e.start(), e.end(), t);
-            case VEIL, REVEAL -> {
-                boolean veil = e.kind() == ExcaliburEffects.Kind.VEIL;
-                double opacity = Math.sin(Math.PI * t);
-                double wind = veil ? opacity : Math.sin(Math.PI * smooth(t / .62));
-                f.sprite(TWIRL, e.start(), .4 + t * 1.2, t * (veil ? -3 : 3), AIR, .65 * wind);
-                if (veil) {
-                    f.sprite(SMOKE_RING, e.start(), .25 + 1.35 * t, -t, PEARL, .74 * opacity);
-                } else {
-                    double gold = Math.sin(Math.PI * smooth((t - .26) / .74));
-                    f.sprite(GLINT, e.start(), .25 + 1.35 * t, -t, IVORY, .74 * gold);
-                    f.sprite(RING, e.start(), .44 + 1.52 * t, 0, GOLD, .48 * gold);
-                }
-            }
-            case HIT, WIND_HIT -> {
-                boolean wind = e.kind() == ExcaliburEffects.Kind.WIND_HIT;
+            case WIND, WIND_HIT, VEIL, REVEAL, DASH, AIR_CUT, GOLD_CUT, PARRY -> { /* resolved after the scene pass */ }
+            case HIT -> {
                 double angle = e.owner() * 1.13 + (active.born % 8) * .47;
-                f.sprite(wind ? CRESCENT : SCRATCH, e.end(), .46 + t * .95, angle + .6 * t,
-                        wind ? AIR : GOLD, 1 - t);
-                if (wind) {
-                    f.sprite(SCRATCH, e.end(), .40 + t * .52, angle - .18, PEARL, .75 * (1 - t));
-                } else {
-                    f.sprite(STAR, e.end(), .43 * (1 - t), angle, IVORY, .94 * (1 - t));
-                }
+                f.sprite(SCRATCH, e.end(), .46 + t * .95, angle + .6 * t, GOLD, 1 - t);
+                f.sprite(STAR, e.end(), .43 * (1 - t), angle, IVORY, .94 * (1 - t));
             }
             case SANCTUARY, HEAL -> {
                 var owner = level.getEntity(e.owner());
@@ -145,142 +244,17 @@ public final class ExcaliburVisuals {
     }
 
     // Third-person sockets are camera-relative render coordinates from this world's entity pass.
-    private record ChargeSocket(Vec3 foot, double length) {}
+    record ChargeSocket(Vec3 foot,Vec3 tip) {}
+    static ChargeSocket socket(int entity){return SKY_FEET.get(entity);}
+    static void flushRadiance(){BUFFERS.endBatch(ExcaliburRadiance.LAYER);}
     private static final Map<Integer, ChargeSocket> SKY_FEET = new HashMap<>();
 
     @SubscribeEvent public static void clearSkyFeet(RenderLevelStageEvent event) {
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS
-                && !ShaderPackCompat.shadowPass()) SKY_FEET.clear();
-    }
-
-    private static double skyPower(double chant) {
-        return smooth((chant - ExcaliburChant.LAST_LINE_TICK) / 1.8)
-                * (1 - smooth((chant - ExcaliburChant.NAME_START_TICK + 1) / 7));
-    }
-
-    private static Frame drawSkyCharges(RenderLevelStageEvent event, ClientLevel level, float partial) {
-        if (!ExcaliburChant.Client.hasActiveCasts()) return null;
-        Frame f = null;
-        Matrix4f inverseView = null;
-        for (var caster : level.players()) {
-            int elapsed = ExcaliburChant.elapsed(caster);
-            if (elapsed < 0 || ExcaliburChargePose.chantHand(caster) == null) continue;
-            double chant = elapsed + partial;
-            double age = chant - ExcaliburChant.LAST_LINE_TICK;
-            double power = skyPower(chant), flash = chargeFlash(age);
-            if (Math.max(power, flash) < .003) continue;
-            if (f == null) f = new Frame(event, true);
-            Vec3 feet = caster.getPosition(partial);
-            if (caster == event.getCamera().getEntity() && !event.getCamera().isDetached()) continue;
-            ChargeSocket socket = SKY_FEET.get(caster.getId());
-            Vec3 foot;
-            if (socket == null) {
-                // The flame can be visible even when the bearer is outside the entity frustum.
-                float yaw = Mth.rotLerp(partial, caster.yBodyRotO, caster.yBodyRot);
-                foot = feet.add(Vec3.directionFromRotation(0, yaw).scale(.40)).add(0, caster.getBbHeight() + .12, 0);
-            } else {
-                if (inverseView == null) inverseView = new Matrix4f(f.pose).invert();
-                Vec3 p = socket.foot;
-                Vector3f worldOffset = inverseView.transformPosition((float)p.x, (float)p.y, (float)p.z, new Vector3f());
-                foot = f.camera.add(worldOffset.x, worldOffset.y, worldOffset.z);
-            }
-            if (power > .003) skyColumn(f, foot, age, power);
-            if (flash > .005) chargeFlashAt(f, foot, socket == null ? 1 : socket.length, flash, false);
+                && !ShaderPackCompat.shadowPass()) {
+            SKY_FEET.clear();
+            ExcaliburWindBlade.beginWorld(event.getPoseStack().last().pose(),event.getCamera().getPosition());
         }
-        return f;
-    }
-
-    // The root stays pinched, then opens at roughly 0.6 blocks per block of rise.
-    private static final double[] PLUME_STATIONS = {0, .004, .009, .015, .022, .032, .045, .061, .082, .11,
-            .15, .20, .27, .36, .47, .60, .73, .86, 1};
-    private static final double[] PLUME_WIDTHS = {.00045, .005, .014, .025, .037, .052, .067, .085, .108, .137,
-            .181, .228, .292, .379, .490, .614, .740, .863, 1};
-    static final int SKY_COLUMN_HEIGHT = 26;
-
-    private static double plumeGather(double age) {
-        return smooth((age - (ExcaliburChant.NAME_START_TICK - ExcaliburChant.LAST_LINE_TICK - 3)) / 8);
-    }
-
-    private static void skyColumn(Frame f, Vec3 foot, double age, double power) {
-        // The long flanks continue through the upper edge of the reference shot.
-        double height = SKY_COLUMN_HEIGHT * 1.68 * smooth(age / 2.4) * (1 - .970 * plumeGather(age));
-        solidSkyPlume(f, foot, UP, new Vec3(1, 0, 0), height, height * .54, age, power);
-    }
-
-    private static void handSkyColumn(Frame f, Vec3 base, Vec3 tip, Vec3 side, double age, double power) {
-        Vec3 blade = tip.subtract(base);
-        double length = blade.length();
-        double height = length * 5.2 * smooth(age / 2.4) * (1 - .82 * plumeGather(age));
-        solidSkyPlume(f, base, blade.scale(1 / length), side, height, height * .49, age, power);
-    }
-
-    private record PlumeVertex(Vec3 position, int color, double opacity, float u, float v) {}
-    private record PlumeFace(PlumeVertex a, PlumeVertex b, PlumeVertex c, PlumeVertex d, double depth) {}
-
-    private static void solidSkyPlume(Frame f, Vec3 base, Vec3 axis, Vec3 u, double height, double radius,
-                                      double age, double power) {
-        if (height < .007) return;
-        Vec3 v = axis.cross(u).normalize();
-        Vec3 side = f.side(base, axis);
-        int sides = 64;
-        var faces = new java.util.ArrayList<PlumeFace>(PLUME_STATIONS.length * sides / 2);
-        double scroll = 1 - fraction(age / 19);
-        PlumeVertex[] previous = null;
-        Vec3 lastCenter = base;
-        double lastWidth = 0;
-        for (int k = 0; k < PLUME_STATIONS.length; k++) {
-            double s = PLUME_STATIONS[k], width = radius * PLUME_WIDTHS[k];
-            Vec3 center = base.add(axis.scale(height * s));
-            double opacity = 1 - smooth((s - .73) / .27);
-            if (k > 0) {
-                f.ribbon(lastCenter, center, side.scale(lastWidth * 1.65), side.scale(width * 1.65),
-                        0xff930c, .56 * power * opacity);
-            }
-            lastCenter = center;
-            lastWidth = width;
-            Vec3 eye = f.camera.subtract(center);
-            Vec3 eyeAcross = eye.subtract(axis.scale(eye.dot(axis))).normalize();
-            float texU = (float)((.5 + 128 * (.08 + 2.74 * s + scroll)) / 512);
-            double flow = Math.log1p(s * 34);
-            PlumeVertex[] ring = new PlumeVertex[sides + 1];
-            for (int i = 0; i <= sides; i++) {
-                double a = TAU * (i % sides) / sides;
-                double angle = a + .105 * Math.sin(2.4 * flow - age * .12) + .18 * s;
-                Vec3 radial = u.scale(Math.cos(angle)).add(v.scale(Math.sin(angle)));
-                double lobe = 1 + .045 * Math.sin(5 * a - 3.4 * flow + age * .080)
-                        + .036 * Math.cos(8 * a + 5.7 * flow - age * .15);
-                // Long, advecting folds break up both sides of the funnel into white, gold and orange streams.
-                double facing = Math.max(0, radial.dot(eyeAcross));
-                double curl = 1.24 * Math.sin(2.9 * flow - age * .11 + 2 * a)
-                        + .50 * Math.sin(5.4 * flow - age * .14 - 3 * a);
-                double stripe = .39 * Math.sin(9 * a + curl + 1.45 * flow - age * .066)
-                        + .17 * Math.cos(15 * a - curl + 1.7 * flow + age * .08);
-                double heat = .015 + .73 * facing * facing + stripe * (.40 + .60 * facing);
-                int green = 90 + (int)(165 * smooth((heat + .12) / .92));
-                int blue = 5 + (int)(246 * smooth((heat - .52) / .48));
-                double fringe = .67 + .33 * smooth(facing / .48);
-                float texV = (float)((384.5 + 127.0 * i / sides) / 512);
-                ring[i] = new PlumeVertex(center.add(radial.scale(width * lobe)),
-                        0xff0000 | green << 8 | blue, fringe * opacity, texU, texV);
-            }
-            if (previous != null) {
-                for (int i = 0; i < sides; i++) {
-                    addPlumeFace(faces, f.camera, previous[i], previous[i + 1], ring[i + 1], ring[i]);
-                }
-            }
-            previous = ring;
-        }
-        faces.sort(java.util.Comparator.comparingDouble(PlumeFace::depth).reversed());
-        int alpha = (int)(255 * smooth(power / .78));
-        for (PlumeFace face : faces) f.solidFace(face, alpha);
-    }
-
-    private static void addPlumeFace(java.util.List<PlumeFace> faces, Vec3 eye,
-                                     PlumeVertex a, PlumeVertex b, PlumeVertex c, PlumeVertex d) {
-        Vec3 normal = c.position.subtract(a.position).cross(d.position.subtract(b.position));
-        if (normal.dot(eye.subtract(a.position)) <= 0) return;
-        Vec3 mid = a.position.lerp(c.position, .5).lerp(b.position.lerp(d.position, .5), .5);
-        faces.add(new PlumeFace(a, b, c, d, eye.distanceToSqr(mid)));
     }
 
     static void chargeAt(MultiBufferSource buffers, double age, Vec3 root, Vec3 tip, boolean firstPerson, int owner) {
@@ -289,157 +263,28 @@ public final class ExcaliburVisuals {
         double length = blade.length();
         if (length < .001) return;
         double chant = age - ExcaliburChant.PREPARE_TICKS;
-        double skyAge = chant - ExcaliburChant.LAST_LINE_TICK;
-        double flash = chargeFlash(skyAge);
-        double sky = skyPower(chant);
-        double gathered = smooth((chant - ExcaliburChant.NAME_START_TICK + 5) / 10);
-        if (Math.max(gathered, Math.max(sky, flash)) < .003) return;
-        Frame f = new Frame(buffers);
-        Vec3 axis = blade.scale(1 / length);
-        Vec3 side = f.side(root.lerp(tip, .5), axis);
-        Vec3 across = axis.cross(side);
-        double cut = smooth((chant - ExcaliburChant.DURATION + 14) / 14);
-        if (firstPerson) {
-            if (sky > .003) handSkyColumn(f, root, tip, side, skyAge, sky);
-            if (flash > .005) chargeFlashAt(f, root, length, flash, true);
-        } else if (sky > .003 || flash > .003) {
-            SKY_FEET.put(owner, new ChargeSocket(root, length));
-        }
-        double ember = gathered * (1 - .7 * cut);
-        if (ember > .006) gatheredBlade(f, root, tip, side, across, age, length, ember);
+        if (!firstPerson) SKY_FEET.put(owner, new ChargeSocket(root, tip));
+        // Render in the hand pass so the light follows the actual first-person FOV,
+        // equip transform and arm, independently of the camera's world projection.
+        if (firstPerson && chant > 96) ExcaliburRadiance.hand(buffers, root, tip, chant);
     }
 
-    private static double chargeFlash(double skyAge) {
-        return smooth((skyAge + 5) / 6) * (1 - smooth((skyAge - 1) / 5));
-    }
-
-    private static void chargeFlashAt(Frame f, Vec3 foot, double length, double flash, boolean hand) {
-        // The reference cross expands from the raised guard. Both axes stay on this socket.
-        double radius = length * (.22 + (hand ? 2.1 : 12.5) * flash * flash);
-        Vec3 longRay = f.right.scale(.958).add(f.up.scale(.287));
-        Vec3 shortRay = f.up.scale(.958).subtract(f.right.scale(.287));
-        chargeRay(f, foot, longRay, shortRay, radius, .12 * radius, flash);
-        chargeRay(f, foot, shortRay, longRay, .74 * radius, .095 * radius, flash);
-    }
-
-    private static final double[] FLASH_STOPS = {-1, -.71, -.46, -.29, 0, .29, .46, .71, 1};
-    private static final double[] FLASH_OPACITY = {0, .17, .72, .98, 1, .98, .72, .17, 0};
-    private static final int[] FLASH_COLORS = {0xff9110, 0xff9d22, 0xffc15b, 0xfffae4, 0xfffefb,
-            0xfffae4, 0xffc15b, 0xff9d22, 0xff9110};
-
-    private static void chargeRay(Frame f, Vec3 center, Vec3 ray, Vec3 side, double radius,
-                                  double halfWidth, double power) {
-        // A collapsed textured quad skews its UV gradient into a visible triangle at the point.
-        // Interpolate the glow across true cross sections and sample a single white texel.
-        final float white = 64.5F / 512;
-        Vec3[] last = null;
-        double lastPower = 0;
-        for (int j = -5; j <= 5; j++) {
-            double along = j / 5.0;
-            Vec3 middle = center.add(ray.scale(radius * along));
-            Vec3 width = side.scale(halfWidth * 1.72 * (1 - Math.pow(Math.abs(along), 1.35)));
-            double light = power * smooth((1 - Math.abs(along)) / .28);
-            Vec3[] section = new Vec3[FLASH_STOPS.length];
-            for (int i = 0; i < section.length; i++) {
-                section[i] = middle.add(width.scale(FLASH_STOPS[i]));
-                if (last == null || i == 0) continue;
-                int a = i - 1;
-                f.vertex(last[a], white, white, FLASH_COLORS[a], (int)(255 * lastPower * FLASH_OPACITY[a]));
-                f.vertex(section[a], white, white, FLASH_COLORS[a], (int)(255 * light * FLASH_OPACITY[a]));
-                f.vertex(section[i], white, white, FLASH_COLORS[i], (int)(255 * light * FLASH_OPACITY[i]));
-                f.vertex(last[i], white, white, FLASH_COLORS[i], (int)(255 * lastPower * FLASH_OPACITY[i]));
-            }
-            last = section;
-            lastPower = light;
-        }
-    }
-
-    private static void gatheredBlade(Frame f, Vec3 guard, Vec3 point, Vec3 side, Vec3 across,
-                                      double age, double length, double power) {
-        // Short folds gather around the steel. Their separated ends and varying lift break the outline.
-        for (int j = 0; j < 7; j++) {
-            Vec3 previous = guard.lerp(point, .035);
-            Vec3 lastHalf = Vec3.ZERO;
-            for (int i = 1; i <= 14; i++) {
-                double s = i / 14.0;
-                double swell = Math.sin(Math.PI * s);
-                double angle = j * TAU / 7 + age * .067 + s * 2.05 + .33 * Math.sin(8 * s - age * .17 + j);
-                double radius = length * power * Math.sqrt(swell) * (.34 + .078 * Math.sin(8 * s - age * .18 + j));
-                Vec3 radial = side.scale(Math.cos(angle)).add(across.scale(Math.sin(angle)));
-                double rise = .035 + s * (.90 + .12 * Math.sin(j * 2.4 + age * .13));
-                Vec3 p = guard.lerp(point, rise).add(radial.scale(radius));
-                Vec3 tangent = side.scale(-Math.sin(angle)).add(across.scale(Math.cos(angle)));
-                Vec3 half = tangent.scale(radius * .94);
-                int color = j % 3 == 0 ? 0xfff2aa : j % 3 == 1 ? 0xff9b0d : 0xffcb21;
-                f.ribbon(previous, p, lastHalf, half, color, .89 * power);
-                previous = p;
-                lastHalf = half;
-            }
-        }
-    }
-
-    private static final int AIR_FOLD = 0xb9dcdf;
-
-    static void windChargeAt(MultiBufferSource buffers, double age, Vec3 root, Vec3 tip) {
-        if (ShaderPackCompat.shadowPass()) return;
-        Vec3 blade = tip.subtract(root);
-        double length = blade.length();
-        if (length < .001) return;
-        Frame f = new Frame(buffers);
-        Vec3 axis = blade.scale(1 / length);
-        Vec3 u = perpendicular(axis), v = axis.cross(u);
-        double power = smooth(age / ExcaliburItem.WIND_CHARGE);
-        // Sliding packets follow the winding surface toward the actual blade tip in either projection.
-        for (int strand = 0; strand < 3; strand++) {
-            double flight = fraction(age / (21 + strand * 3) + strand * .39);
-            double span = .60 - strand * .09;
-            double head = flight * (1 + span);
-            double from = Math.max(0, head - span), to = Math.min(1, head);
-            Vec3 last = null, lastHalf = Vec3.ZERO, lastFold = Vec3.ZERO;
-            for (int i = 0; i <= 8; i++) {
-                double h = from + (to - from) * i / 8;
-                double packet = Mth.clamp((h - head + span) / span, 0, 1);
-                double taper = Math.sin(Math.PI * packet) * Math.sin(Math.PI * h);
-                double angle = strand * 2.36 + age * .085 + h * (3.6 + power);
-                Vec3 radial = u.scale(Math.cos(angle)).add(v.scale(Math.sin(angle)));
-                double radius = length * ((.11 + .14 * power) * (1 - h) + .13 * Math.sin(Math.PI * h));
-                Vec3 p = root.lerp(tip, .07 + .93 * h).add(radial.scale(radius));
-                Vec3 half = f.side(p, axis).scale(length * (.027 - strand * .005) * taper);
-                Vec3 fold = p.subtract(axis.scale(length * .088 * taper))
-                        .add(radial.scale(length * .033 * taper));
-                if (last != null) {
-                    if (strand == 0) f.quad(BAND, last, p, fold, lastFold, AIR_FOLD, .28 * power);
-                    f.ribbon(last, p, lastHalf, half, strand == 1 ? AIR : PEARL, .35 + .44 * power);
-                }
-                last = p;
-                lastHalf = half;
-                lastFold = fold;
-            }
-        }
-    }
-
-    // Display samples from the native guide, frames 159, 210 and 240.
-    private static final Vec3 UP = new Vec3(0, 1, 0);
-    static final double IMPACT_COLUMN_HEIGHT = ExcaliburImpact.HEIGHT;
-    static final int IMPACT_COLUMN_START = 19, IMPACT_COLUMN_FULL = 24, RELEASE_VISUAL_TICKS = 84;
+    static final int RELEASE_VISUAL_TICKS = 84;
     private static final int HIT_CROWN_START = ExcaliburEffects.IMPACT_DELAY_TICKS, BEAM_END = 24;
-    private static final int BEAM_SIDES = 24;
-    private static final int SHAFT_GOLD = 0xffcc2a, SHAFT_HOT = 0xffed70, COIL_AMBER = 0xffa32e;
-    private static final double[] SHAFT_STATIONS = {0, .043, .12, .35, .78, .95, 1};
-    private static final double[] SHAFT_RADII = {2.22, 1.54, 1.05, .94, .90, .83, .50};
-    private static final double[] SHAFT_BANDS = {-1.60, -1.02, -.72, -.41, .05, .50, .78, 1.05, 1.60};
-    private static final double[] SHAFT_DENSITY = {0, .23, .71, .95, .99, .94, .68, .19, 0};
-    private static final int[] SHAFT_COLOR = {0xe28a14, 0xf9aa19, 0xfcc52b, 0xffdc3a, 0xffe653,
-            0xffd832, 0xfcc52b, 0xf5ad26, 0xe79315};
+    private static final int BEAM_SIDES = 32;
+    private static final int COIL_AMBER = 0xffa32e;
+
+    static double beamReach(double age) {
+        return .05 + .95 * smooth(age / HIT_CROWN_START);
+    }
+
+    static double beamTail(double age) {
+        return smooth((age - 7.75) / 11.75);
+    }
 
     private static double smooth(double x) {
         x = Mth.clamp(x, 0, 1);
         return x * x * (3 - 2 * x);
-    }
-
-    static Vec3 impactColumnAxis(Direction face) {
-        if (face == null) return UP;
-        return ExcaliburImpact.axis(face);
     }
 
     @SubscribeEvent
@@ -452,7 +297,7 @@ public final class ExcaliburVisuals {
         for (Active active : ACTIVE) {
             var cue = active.cue;
             if (cue.kind() != ExcaliburEffects.Kind.BEAM || cue.hitFace() == null) continue;
-            double age = world.getGameTime() - active.born + event.getPartialTick() - HIT_CROWN_START;
+            double age = active.age(world.getGameTime()) + event.getPartialTick() - HIT_CROWN_START;
             double lifetime = RELEASE_VISUAL_TICKS - HIT_CROWN_START;
             if (age < 0 || age >= lifetime) continue;
             double distance = eye.distanceTo(cue.end());
@@ -483,9 +328,9 @@ public final class ExcaliburVisuals {
         Vec3 forward = f.up.cross(f.right);
         double eyeDepth = start.subtract(f.camera).dot(forward), depthSpan = line.dot(forward);
         // Keep the lower and upper clipping bounds in server-ray coordinates as its tip advances.
-        double reach = .05 + .95 * smooth(age / HIT_CROWN_START);
+        double reach = beamReach(age);
         // Let the pulse leave the sword instead of keeping a solid shaft in front of the camera.
-        double tail = smooth((age - 5) / (BEAM_END - 5.0));
+        double tail = beamTail(age);
         double near = tail, far = reach;
         if (Math.abs(depthSpan) > .00001) {
             double crossing = (.36 - eyeDepth) / depthSpan;
@@ -504,7 +349,7 @@ public final class ExcaliburVisuals {
         Vec3[] previous = null;
         Vec3 previousCenter = null;
         double previousWidth = 0, previousS = 0;
-        int sections = 16;
+        int sections = 26;
         for (int j = 0; j <= sections; j++) {
             // More stations close to the sword retain the bulb and the two pointed peripheral highlights.
             double station = depthSpan >= 0 ? 1 - j / (double) sections : j / (double) sections;
@@ -514,7 +359,7 @@ public final class ExcaliburVisuals {
             double root = .075 + .925 * smooth(distance / Math.min(3.1, length * .45));
             if (tail > 0) root *= smooth((s - tail) * length / Math.min(2, length * .18));
             double tip = .05 + .95 * smooth((reach - s) * length / Math.min(3.2, reach * length * .4));
-            double radius = (.90 + .13 * Math.exp(-Math.pow((distance - 3.7) / 1.8, 2))) * root * tip;
+            double radius = (1.34 + .19 * Math.exp(-Math.pow((distance - 3.7) / 1.8, 2))) * root * tip;
             radius = Math.min(radius, (eyeDepth + depthSpan * s) * .19) * (.86 + .14 * fade);
             Vec3[] next = new Vec3[BEAM_SIDES];
             for (int i = 0; i < next.length; i++) {
@@ -588,223 +433,6 @@ public final class ExcaliburVisuals {
         f.vertex(p, u, v, 0xff0000 | green << 8 | blue, alpha);
     }
 
-    private static void impact(Frame f, ExcaliburEffects.Effect event, double age) {
-        if (age < HIT_CROWN_START) return;
-        Direction face = event.hitFace();
-        Vec3 axis = impactColumnAxis(face);
-        Vec3 normal = face == null ? axis : new Vec3(face.getStepX(), face.getStepY(), face.getStepZ());
-        Vec3 foot = event.end().add(normal.scale(ExcaliburImpact.FOOT_OFFSET));
-        double light = .14 + .86 * smooth(f.camera.distanceTo(foot) / 6);
-        double flashAge = age - HIT_CROWN_START;
-        if (flashAge < 4.6) {
-            double size = (.45 + .55 * smooth(flashAge / .85)) * 12;
-            double alpha = (1 - smooth((flashAge - 2.5) / 2.1)) * light;
-            impactCrown(f, foot, axis, size, alpha);
-        }
-        if (age <= IMPACT_COLUMN_START) return;
-        double rise = smooth((age - IMPACT_COLUMN_START) / (IMPACT_COLUMN_FULL - IMPACT_COLUMN_START));
-        double fade = (1 - smooth((age - 78) / (RELEASE_VISUAL_TICKS - 78))) * light;
-        double height = IMPACT_COLUMN_HEIGHT * rise;
-        if (height < .02 || fade < .003) return;
-        // In both rear shots the far shaft stands in place for ~2.3 s and fades at full height.
-        Vec3 a = perpendicular(axis), b = axis.cross(a);
-        Vec3 top = foot.add(axis.scale(height)), side = f.side(foot.lerp(top, .5), axis);
-        double width = (ExcaliburImpact.CORE_WIDTH + .14 * Math.sin(age * .44)) * (.6 + .4 * rise);
-        impactFoot(f, foot, normal, age, rise, fade, face != null);
-        impactCoil(f, foot, axis, a, b, height, width, age, fade, false);
-        Vec3 last = foot;
-        for (int i = 1; i < SHAFT_STATIONS.length; i++) {
-            Vec3 here = foot.lerp(top, SHAFT_STATIONS[i]);
-            double w0 = width * SHAFT_RADII[i - 1] * 1.20, w1 = width * SHAFT_RADII[i] * 1.20;
-            double opacity = fade * (i == SHAFT_STATIONS.length - 1 ? .74 : 1);
-            for (int band = 1; band < SHAFT_BANDS.length; band++) {
-                int low = band - 1;
-                int alpha0 = (int)(255 * opacity * SHAFT_DENSITY[low]);
-                int alpha1 = (int)(255 * opacity * SHAFT_DENSITY[band]);
-                f.vertex(last.add(side.scale(w0 * SHAFT_BANDS[low])), .125f, .125f, SHAFT_COLOR[low], alpha0);
-                f.vertex(here.add(side.scale(w1 * SHAFT_BANDS[low])), .125f, .125f, SHAFT_COLOR[low], alpha0);
-                f.vertex(here.add(side.scale(w1 * SHAFT_BANDS[band])), .125f, .125f, SHAFT_COLOR[band], alpha1);
-                f.vertex(last.add(side.scale(w0 * SHAFT_BANDS[band])), .125f, .125f, SHAFT_COLOR[band], alpha1);
-            }
-            for (int thread = 0; thread < 3; thread++) {
-                double x0 = .56 * Math.sin(SHAFT_STATIONS[i - 1] * 4.6 + thread * 2.1 - age * .06);
-                double x1 = .56 * Math.sin(SHAFT_STATIONS[i] * 4.6 + thread * 2.1 - age * .06);
-                f.ribbon(last.add(side.scale(x0 * w0)), here.add(side.scale(x1 * w1)),
-                        side.scale(w0 * .07), side.scale(w1 * .07), 0xffed85, .87 * opacity);
-            }
-            last = here;
-        }
-        impactCoil(f, foot, axis, a, b, height, width, age, fade, true);
-    }
-
-    private static void impactCrown(Frame f, Vec3 foot, Vec3 axis, double radius, double opacity) {
-        Vec3 across = f.side(foot, axis);
-        Vec3 peak = foot.add(axis.scale(radius * .34));
-        Vec3 depth = axis.cross(across);
-        Vec3 view = f.camera.subtract(foot).normalize();
-        if (depth.dot(view) < 0) depth = depth.reverse();
-        double overhead = Math.abs(axis.dot(view));
-        f.sprite(GLOW, peak, radius * 2.8, 0, SHAFT_GOLD, .7 * opacity);
-        // Light scatters beyond each uneven blade of the crown, brightest at its shared base.
-        Vec3 bottom = foot.add(depth.scale(radius * .78 * overhead));
-        Vec3 last = null;
-        for (int j = 0; j <= 22; j++) {
-            double angle = Math.PI * j / 22;
-            double tooth = j % 2 == 0 ? .83 : 1.03 + .11 * Math.sin(j * 1.37);
-            Vec3 outline = foot.add(across.scale(radius * tooth * Math.cos(angle)))
-                    .add(axis.scale(radius * tooth * Math.sin(angle)));
-            if (last != null) {
-                Vec3 inner0 = bottom.lerp(last, .67), inner1 = bottom.lerp(outline, .67);
-                int hot = (int)(255 * opacity), rim = (int)(208 * opacity);
-                f.vertex(bottom, .125f, .125f, 0xfffde9, hot);
-                f.vertex(inner0, .125f, .125f, 0xfff9ba, hot);
-                f.vertex(inner1, .125f, .125f, 0xfff9ba, hot);
-                f.vertex(bottom, .125f, .125f, 0xfffde9, hot);
-                Vec3 lip0 = bottom.lerp(last, .92), lip1 = bottom.lerp(outline, .92);
-                f.vertex(inner0, .125f, .125f, 0xfff9ba, hot);
-                f.vertex(lip0, .125f, .125f, 0xffef8b, rim);
-                f.vertex(lip1, .125f, .125f, 0xffef8b, rim);
-                f.vertex(inner1, .125f, .125f, 0xfff9ba, hot);
-                f.vertex(lip0, .125f, .125f, 0xffef8b, rim);
-                f.vertex(last, .125f, .125f, 0xffdf5d, 0);
-                f.vertex(outline, .125f, .125f, 0xffdf5d, 0);
-                f.vertex(lip1, .125f, .125f, 0xffef8b, rim);
-            }
-            last = outline;
-        }
-    }
-
-    private static void impactFoot(Frame f, Vec3 foot, Vec3 normal, double age,
-                                   double rise, double fade, boolean surface) {
-        Vec3 u = perpendicular(normal), v = normal.cross(u);
-        f.plane(GLOW, foot, u, v, 8.5 * rise, SHAFT_GOLD, .71 * fade);
-        for (int wave = 0; wave < 2; wave++) {
-            boolean outerFront = surface && wave == 0;
-            double t = outerFront
-                    ? Mth.clamp((age - IMPACT_COLUMN_START) / (RELEASE_VISUAL_TICKS - IMPACT_COLUMN_START), 0, 1)
-                    : fraction((age - IMPACT_COLUMN_START) / 24.0 + wave * .5);
-            double opacity = Math.sin(Math.PI * t) * fade * rise;
-            double outerRadius = outerFront ? ExcaliburImpact.CRATER_RADIUS : surface ? 15 : 11 * .76;
-            double radius = Mth.lerp(t, surface ? 2.3 : 2.3 * .76, outerRadius);
-            for (int arc = 0; arc < 3; arc++) {
-                Vec3 last = null, lastHalf = null;
-                for (int j = 0; j <= 8; j++) {
-                    double s = j / 8.0, angle = (arc + .08) * TAU / 3 + wave * .72 + s * 1.9;
-                    Vec3 radial = u.scale(Math.cos(angle)).add(v.scale(Math.sin(angle)));
-                    double waviness = 1 + .035 * Math.sin(5 * angle + age * .15);
-                    Vec3 point = foot.add(radial.scale(radius * waviness)).add(normal.scale(.035 + .11 * Math.sin(s * Math.PI)));
-                    Vec3 half = radial.scale(.21 + .26 * (1 - t)).add(normal.scale(.090))
-                            .scale(Math.sin(s * Math.PI));
-                    if (last != null) f.ribbon(last, point, lastHalf, half, wave == 0 ? SHAFT_HOT : COIL_AMBER, opacity);
-                    last = point;
-                    lastHalf = half;
-                }
-            }
-        }
-    }
-
-    private static void impactCoil(Frame f, Vec3 base, Vec3 axis, Vec3 a, Vec3 b, double height,
-                                   double width, double age, double fade, boolean front) {
-        Vec3 toEye = f.camera.subtract(base);
-        double coilLight = fade * (1 - smooth((age - 75) / 6));
-        if (coilLight < .003) return;
-        Vec3 last = null, lastHalf = null, previousRadial = null;
-        for (int j = 0; j <= 52; j++) {
-            double y = j / 52.0;
-            double angle = y * TAU * 2.85 + .42 - .022 * (age - IMPACT_COLUMN_START);
-            double r = width * (1.30 + .98 * smooth(y / .16) + .28 * y);
-            Vec3 radial = a.scale(Math.cos(angle)).add(b.scale(Math.sin(angle)));
-            Vec3 here = base.add(axis.scale(height * y)).add(radial.scale(r));
-            double taper = smooth(y / .11) * (1 - smooth((y - .78) / .22));
-            Vec3 half = axis.scale(.40 * taper);
-            if (last != null && (radial.add(previousRadial).dot(toEye) >= 0) == front) {
-                f.ribbon(last, here, lastHalf, half, COIL_AMBER, .98 * coilLight);
-            }
-            last = here;
-            lastHalf = half;
-            previousRadial = radial;
-        }
-    }
-
-    private static void wind(Frame f, Vec3 start, Vec3 end, double t) {
-        Vec3 line = end.subtract(start);
-        double length = line.length();
-        if (length < .01) return;
-        Vec3 dir = line.scale(1 / length), u = perpendicular(dir), v = dir.cross(u);
-        double head = Math.min(1, .055 + 1.50 * t);
-        double peel = smooth((t - .56) / .40);
-        double fade = 1 - smooth((t - .59) / .41);
-        double radius = Math.min(length * .44, .25 + .85 * head + .58 * peel);
-        Vec3 front = start.lerp(end, head);
-        double arch = smooth((t - .12) / .20) * (1 - smooth((t - .61) / .24));
-
-        // The wind flares outward behind the broken bow. Each wake reaches a different distance downstream.
-        for (int j = 0; j < 3; j++) {
-            double span = Math.min(head * length, (6.1 - j * 1.2) * (1 - .86 * peel));
-            Vec3 last = null, lastHalf = Vec3.ZERO;
-            for (int i = 0; i <= 9; i++) {
-                double s = i / 9.0;
-                double a = 2.8 * t + j * 2.26 - (1 - s) * (2.8 + .44 * j);
-                Vec3 radial = u.scale(Math.cos(a)).add(v.scale(Math.sin(a)));
-                double r = radius * (.18 + s * s * (.70 + .065 * j));
-                Vec3 p = front.subtract(dir.scale(span * (1 - s) + .16 * radius)).add(radial.scale(r));
-                double taper = Math.sin(Math.PI * s);
-                Vec3 half = f.side(p, dir).scale(radius * (.042 + .02 * j) * taper);
-                if (last != null) f.ribbon(last, p, lastHalf, half, j == 2 ? AIR_FOLD : PEARL,
-                        (.35 + .33 * s) * fade);
-                last = p;
-                lastHalf = half;
-            }
-        }
-        // Unequal arcs leave a hole through the center. The rolled lip is white against the thin backfold.
-        for (int j = 0; j < 3; j++) {
-            Vec3 last = null, lastFold = null, lastHalf = Vec3.ZERO;
-            for (int i = 0; i <= 8; i++) {
-                double s = i / 8.0, taper = Math.sin(Math.PI * s);
-                double a = 2.8 * t + j * 2.26 + s * (2.14 - .46 * j);
-                Vec3 radial = u.scale(Math.cos(a)).add(v.scale(Math.sin(a)));
-                Vec3 tangent = v.scale(Math.cos(a)).subtract(u.scale(Math.sin(a)));
-                Vec3 rim = front.add(radial.scale(radius * (.70 + .27 * taper + .05 * j)))
-                        .subtract(dir.scale(radius * (.12 + .46 * (1 - taper) + .12 * j)));
-                Vec3 fold = rim.add(radial.scale(radius * .20 * taper))
-                        .subtract(dir.scale(radius * (.45 + .32 * peel) * taper));
-                Vec3 half = f.side(rim, tangent).scale(radius * (.088 - .015 * j) * taper);
-                if (last != null) {
-                    f.quad(BAND, last, rim, fold, lastFold, j == 0 ? AIR_FOLD : AIR, .32 * fade);
-                    f.ribbon(last, rim, lastHalf, half, PEARL, .92 * fade * (1 - .47 * arch));
-                }
-                last = rim;
-                lastHalf = half;
-                lastFold = fold;
-            }
-        }
-        // The front of the compressed air briefly rolls upward in two offset, open bows.
-        if (arch > .008) {
-            Vec3 up = v.y < 0 ? v.reverse() : v;
-            for (int j = 0; j < 2; j++) {
-                double skew = j == 0 ? -.41 : .49;
-                Vec3 across = u.scale(Math.cos(skew)).add(dir.scale(Math.sin(skew)));
-                double reach = radius * (.91 + .56 * arch) * (1 - .24 * j);
-                double height = radius * (1.06 + 1.01 * arch) * (1 - .17 * j);
-                Vec3 base = front.subtract(dir.scale(radius * (.20 + .57 * j)))
-                        .add(u.scale(radius * (.12 - .33 * j))).subtract(up.scale(radius * .21));
-                Vec3 last = null, lastHalf = Vec3.ZERO;
-                for (int i = 0; i <= 12; i++) {
-                    double s = i / 12.0, angle = .03 + s * (3.03 - .14 * j) + .09 * j;
-                    double x = Math.cos(angle), y = Math.sin(angle);
-                    Vec3 p = base.add(across.scale(reach * x)).add(up.scale(height * y))
-                            .subtract(dir.scale(radius * .26 * y * y));
-                    Vec3 tangent = across.scale(-reach * y).add(up.scale(height * x))
-                            .subtract(dir.scale(radius * .52 * x * y));
-                    Vec3 half = f.side(p, tangent).scale(radius * (.118 - .033 * j) * Math.sin(Math.PI * s));
-                    if (last != null) f.ribbon(last, p, lastHalf, half, j == 0 ? 0xf2fcff : 0xd4ebfa, .97 * arch * fade);
-                    last = p;
-                    lastHalf = half;
-                }
-            }
-        }
-    }
-
     private static void avalon(Frame f, Vec3 center, double t, boolean ward) {
         double fade = Math.min(1, t * (ward ? 13 : 7)) * Math.min(1, (1 - t) * (ward ? 10 : 4));
         if (ward) {
@@ -845,14 +473,18 @@ public final class ExcaliburVisuals {
         final NativeQuad nativeQuad;
 
         Frame(MultiBufferSource buffers) {
+            this(buffers, MATERIAL, PACK_MATERIAL);
+        }
+
+        Frame(MultiBufferSource buffers, RenderType regular, RenderType nativeLayer) {
             camera = Vec3.ZERO;
             right = new Vec3(1, 0, 0);
             up = new Vec3(0, 1, 0);
             pose = new Matrix4f();
-            pack = ShaderPackCompat.active();
+            pack = nativeLayer != ExcaliburWindMesh.AIR && ShaderPackCompat.active();
             normals = pack ? new Matrix3f() : null;
             nativeQuad = pack ? new NativeQuad() : null;
-            out = buffers.getBuffer(pack ? PACK_MATERIAL : MATERIAL);
+            out = buffers.getBuffer(pack ? nativeLayer : regular);
         }
 
         Frame(RenderLevelStageEvent event, boolean worldLight) {
@@ -862,11 +494,20 @@ public final class ExcaliburVisuals {
         Frame(RenderLevelStageEvent event, RenderType material) {
             Camera c = event.getCamera();
             camera = c.getPosition();
-            Vector3f left = c.getLeftVector(), top = c.getUpVector();
-            right = new Vec3(-left.x(), -left.y(), -left.z());
-            up = new Vec3(top.x(), top.y(), top.z());
             pose = event.getPoseStack().last().pose();
-            pack = ShaderPackCompat.active();
+            // The view can be rotated after Camera.setup by Forge camera hooks. Billboards
+            // and near-plane clipping must agree with the matrix submitted to the GPU.
+            if (material == WORLD_LIGHT || material == ExcaliburRadiance.LAYER || material == GROUND_RIPPLES
+                    || material == ExcaliburWindMesh.AIR) {
+                var view = new Matrix4f(RenderSystem.getModelViewMatrix()).mul(pose);
+                right = new Vec3(view.m00(), view.m10(), view.m20()).normalize();
+                up = new Vec3(view.m01(), view.m11(), view.m21()).normalize();
+            } else {
+                Vector3f left = c.getLeftVector(), top = c.getUpVector();
+                right = new Vec3(-left.x(), -left.y(), -left.z());
+                up = new Vec3(top.x(), top.y(), top.z());
+            }
+            pack = material == MATERIAL && ShaderPackCompat.active();
             normals = pack ? event.getPoseStack().last().normal() : null;
             nativeQuad = pack ? new NativeQuad() : null;
             out = pack ? Minecraft.getInstance().renderBuffers().bufferSource().getBuffer(PACK_MATERIAL)
@@ -929,17 +570,6 @@ public final class ExcaliburVisuals {
             vertex(d, u, v, color, alpha);
         }
 
-        void solidFace(PlumeFace face, int alpha) {
-            plumeVertex(face.a, alpha);
-            plumeVertex(face.b, alpha);
-            plumeVertex(face.c, alpha);
-            plumeVertex(face.d, alpha);
-        }
-
-        void plumeVertex(PlumeVertex p, int alpha) {
-            vertex(p.position, p.u, p.v, p.color, (int)(alpha * p.opacity));
-        }
-
         void vertex(Vec3 p, float u, float v, int color, int alpha) {
             if (pack) {
                 nativeQuad.vertex(p, u, v, color, alpha);
@@ -951,8 +581,7 @@ public final class ExcaliburVisuals {
                     .normal(0, 1, 0).endVertex();
         }
 
-        // An authored light pass didn't need face normals; normal-aware shader packs do. This also
-        // handles the degenerate four-vertex triangles in the plume without emitting NaNs.
+        // Supply real face normals to normal-aware shader packs, including tapered strips.
         private final class NativeQuad {
             final Vec3[] positions = new Vec3[4];
             final float[] us = new float[4], vs = new float[4];

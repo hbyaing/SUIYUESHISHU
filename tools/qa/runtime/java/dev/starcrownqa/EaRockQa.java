@@ -39,7 +39,7 @@ public final class EaRockQa {
 
     static void place(ServerLevel world){
         if(END){
-            for(int z=975;z<=1029;z++)for(int y=75;y<=101;y++)for(int x=-27;x<=27;x++)
+            for(int z=275;z<=329;z++)for(int y=75;y<=101;y++)for(int x=-27;x<=27;x++)
                 world.setBlock(new BlockPos(x,y,z),STONE[Math.floorMod(y+z/6,STONE.length)].defaultBlockState(),
                         Block.UPDATE_CLIENTS|Block.UPDATE_KNOWN_SHAPE);
         }
@@ -88,7 +88,7 @@ public final class EaRockQa {
         blasts++;
         center=e.getExplosion().getPosition();
         double x=Boolean.getBoolean("ea.qa.offhand")?.77:.23;
-        blastError=center.distanceTo(new net.minecraft.world.phys.Vec3(x,102.34,1002.18));
+        blastError=center.distanceTo(new net.minecraft.world.phys.Vec3(x,102.34,302.18));
     }
 
     @SubscribeEvent public static void sample(TickEvent.ServerTickEvent e){
@@ -102,7 +102,7 @@ public final class EaRockQa {
         if(END && blastTick>=0 && target.getGameTime()==blastTick && sphereErrors<0){
             sphereErrors=0;
             var p=new BlockPos.MutableBlockPos();
-            for(int z=1003;z<=1029;z++)for(int y=75;y<=101;y++)for(int x=-27;x<=27;x++){
+            for(int z=303;z<=329;z++)for(int y=75;y<=101;y++)for(int x=-27;x<=27;x++){
                 p.set(x,y,z);
                 boolean expected=center.distanceToSqr(x+.5,y+.5,z+.5)<=625;
                 if(target.getBlockState(p).isAir()!=expected)sphereErrors++;
@@ -156,7 +156,7 @@ public final class EaRockQa {
         System.out.printf("EA RELEASE HEAT magma=%d flows=%d seen=%d sources=%d remaining=%d leaks=%d fungus=%d protected=%s placements=%d%n",
                 hot,flows,flowsInWorld,sourcesPlaced,sources,leaks,fungus,preserved,placements);
         System.out.printf("EA RELEASE BLAST count=%d distanceError=%.7f tick=%d sphereErrors=%d%n",blasts,blastError,blastTick-start,sphereErrors);
-        boolean ok=ticks==1 && last-start==3 && cleared>11300 && eyes==0 && min>=183 && max<274 && skin==0
+        boolean ok=ticks==1 && last-start==5 && cleared>11300 && eyes==0 && min>=183 && max<274 && skin==0
                 && lipErrors==0 && rejected==1 && duplicates==0
                 && hot>100 && flows>0 && flowsInWorld>0 && sourcesPlaced==0 && sources==0 && leaks==0 && fungus==0 && preserved
                 && blasts==1 && blastTick-start==170 && blastError<.001 && (!END || sphereErrors==0)

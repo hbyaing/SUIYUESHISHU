@@ -1,4 +1,4 @@
-"""Synthesize the single mono detonation at Excalibur's delayed solid hit."""
+"""Synthesize the single mono detonation at Excalibur's first flash in air or on a surface."""
 
 import argparse
 from array import array
@@ -74,8 +74,8 @@ def synthesize():
 
     for i, sample in enumerate(mix):
         fade = min(1., (FRAMES - 1 - i) / (RATE * .25))
-        mix[i] = math.tanh(sample * 1.15) * (.5 - .5 * math.cos(math.pi * fade))
-    gain = .73 * 32767 / max(map(abs, mix))
+        mix[i] = math.tanh(sample * 1.55) * (.5 - .5 * math.cos(math.pi * fade))
+    gain = .82 * 32767 / max(map(abs, mix))
     pcm = array("h", (round(sample * gain) for sample in mix))
     if sys.byteorder != "little":
         pcm.byteswap()

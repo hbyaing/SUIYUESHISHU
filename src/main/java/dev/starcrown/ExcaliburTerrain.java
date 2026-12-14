@@ -69,7 +69,6 @@ public final class ExcaliburTerrain {
         int tick = event.getServer().getTickCount();
         while (!PENDING.isEmpty() && tick - PENDING.getFirst().due >= 0) {
             Impact impact = PENDING.removeFirst();
-            ExcaliburEffects.solidImpact(impact.level, impact.owner.getUUID(), impact.hit.getLocation());
             if (impact.mayCarve() && impact.level.isLoaded(impact.hit.getBlockPos())
                     && ForgeEventFactory.getMobGriefingEvent(impact.level, impact.owner)) {
                 new Carve(impact).apply();

@@ -80,6 +80,33 @@ def check_excalibur_display():
     return {view: sword[f"{view}_righthand"]["scale"][0] for view in ("firstperson", "thirdperson")}
 
 
+def check_wind():
+    models = ASSETS / "models/item"
+    pressure = json.loads((models / "excalibur_wind_pressure.json").read_text(encoding="utf-8"))
+    assert pressure["model"] == "starcrowndoll:models/item/excalibur.obj"
+    assert pressure["visibility"] == {"part_1": False, "part_6": False}, "Only the blade and its inlay are concealed"
+    rule = json.loads((models / "excalibur.json").read_text(encoding="utf-8"))["overrides"]
+    assert rule == [{"predicate": {"starcrowndoll:concealed": 1}, "model": "starcrowndoll:item/excalibur_concealed"}]
+    for old in ("excalibur_wind_pressure.obj", "excalibur_wind_pressure.mtl",
+                "excalibur_concealed_swing.json", "excalibur_wind_swing.json"):
+        assert not (models / old).exists(), old
+    for ext in ("png", "png.mcmeta"):
+        assert not (ASSETS / f"textures/item/excalibur_wind_pressure.{ext}").exists()
+    image = (ASSETS / "textures/effect/excalibur_wind.png").read_bytes()
+    assert image[:8] == bytes.fromhex("89504e470d0a1a0a")
+    assert struct.unpack_from(">IIBB", image, 16) == (1024, 512, 8, 6)
+    for name in ("invisible_air_refraction", "excalibur_wind"):
+        shaders = ASSETS / "shaders/core"
+        definition = json.loads((shaders / (name + ".json")).read_text(encoding="utf-8"))
+        assert definition["fragment"] == "starcrowndoll:" + name
+        fragment = (shaders / (name + ".fsh")).read_text(encoding="utf-8")
+        declared = {v["name"] for v in definition["uniforms"] + definition["samplers"]}
+        for line in fragment.splitlines():
+            if line.startswith("uniform "):
+                assert line.split()[2].rstrip(";") in declared, (name, line)
+    return {"masks": 8, "sha256": hashlib.sha256(image).hexdigest()}
+
+
 def check_excalibur_audio(name, expected, expected_rate, expected_samples):
     audio = (ASSETS / f"sounds/excalibur/{name}.ogg").read_bytes()
     assert hashlib.sha256(audio).hexdigest() == expected, f"Unexpected Excalibur {name} mix"
@@ -96,13 +123,17 @@ def check_excalibur_audio(name, expected, expected_rate, expected_samples):
 
 
 def check_solid_impact():
-    event = json.loads((ASSETS / "sounds.json").read_text(encoding="utf-8"))["excalibur_solid_impact"]
-    assert event["sounds"] == [{"name": "starcrowndoll:excalibur/solid_impact", "attenuation_distance": 88}]
+    sounds = json.loads((ASSETS / "sounds.json").read_text(encoding="utf-8"))
+    for stale in ("charge", "resonance", "beam", "impact"):
+        assert "excalibur_" + stale not in sounds, stale
+        assert not (ASSETS / f"sounds/excalibur/{stale}.ogg").exists(), stale
+    event = sounds["excalibur_solid_impact"]
+    assert event["sounds"] == [{"name": "starcrowndoll:excalibur/solid_impact", "preload": True, "attenuation_distance": 88}]
     for lang in ("en_us", "zh_cn"):
         subtitles = json.loads((ASSETS / f"lang/{lang}.json").read_text(encoding="utf-8"))
         assert subtitles[event["subtitle"]]
     return check_excalibur_audio("solid_impact",
-        "f15726ab294574055b9516fd5b494218a8fb4b80c37c7c7ac47d18ac52e4cf0e", 44100, 123480)
+        "be8343170c4aa3b8f89a55c043fcb49b1c1648fba22ad6ea93f8af6f2bc8dd5d", 44100, 123480)
 
 
 if __name__ == "__main__":
@@ -113,7 +144,8 @@ if __name__ == "__main__":
         assert all(len(p) == 3 and all(math.isfinite(v) for v in p) for p in path["points"])
     report["analysis_paths"] = len(paths)
     report["excalibur_hand_scales"] = check_excalibur_display()
+    report["wind"] = check_wind()
     report["excalibur_chant"] = check_excalibur_audio("chant",
-        "eca52db1736fe5e343c47074061ff0fe410236b9b1bac8ba525435570f92dcf4", 48000, 583369)
+        "582c788d81d070c3539684998b1ea6d03e22af197be11360cc9456e799fc8821", 48000, 583369)
     report["excalibur_solid_impact"] = check_solid_impact()
     print(json.dumps(report, indent=2))

@@ -70,7 +70,7 @@ public final class ExcaliburAirRefraction {
     }
 
     public static void draw(LivingEntity bearer, ItemStack stack, ItemDisplayContext context, boolean left, PoseStack pose) {
-        // The baked, animated wind-pressure mesh remains visible. Never sample any pack FBO,
+        // Independent local-space air sheets remain visible. Never sample any pack FBO,
         // including the reflection/shadow passes; toggling a pack must not need a resource reload.
         if (OPTIFINE || ShaderPackCompat.active() || ShaderPackCompat.shadowPass()) return;
         var mc = Minecraft.getInstance();
@@ -97,25 +97,39 @@ public final class ExcaliburAirRefraction {
         } finally {
             pose.popPose();
         }
-        // Positions below are the pressure mesh coordinates minus the baked-item centre (.5,.5,.5).
-        Vector2f base = project(projection, 0, .15F, 0, width, height);
-        Vector2f tip = project(projection, 0, 1.23F, 0, width, height);
-        Vector2f middle = project(projection, 0, .59F, 0, width, height);
-        Vector2f axisX = project(projection, .082F, .59F, 0, width, height);
-        Vector2f axisZ = project(projection, 0, .59F, .074F, width, height);
-        if (base == null || tip == null || middle == null || axisX == null || axisZ == null) return;
+        // The real blade is hidden. Bound its flow in the same projected coordinates as the new ribbons.
+        Vector2f base = project(projection, 0, .167382F, 0, width, height);
+        Vector2f tip = project(projection, 0, 1.210300F, 0, width, height);
+        if (base == null || tip == null) return;
         Vector2f line = new Vector2f(tip).sub(base);
         if (line.lengthSquared() < 20) return;
         Vector2f across = new Vector2f(-line.y, line.x).normalize();
-        float radius = (float)Math.hypot(axisX.sub(middle).dot(across), axisZ.sub(middle).dot(across));
+        float radius = projectedRadius(projection, base, across, .167382F, width, height);
+        float tipRadius = projectedRadius(projection, tip, across, 1.210300F, width, height);
+        if (Math.min(radius,tipRadius)<1) return;
         float pixelScale = Mth.clamp(height / 650F, .65F, 4F);
-        float pad = radius + 4 * pixelScale + 1;
-        int x = Math.max(0, Mth.floor(Math.min(base.x, tip.x) - pad));
-        int y = Math.max(0, Mth.floor(Math.min(base.y, tip.y) - pad));
-        int w = Math.min(width, Mth.ceil(Math.max(base.x, tip.x) + pad)) - x;
-        int h = Math.min(height, Mth.ceil(Math.max(base.y, tip.y) + pad)) - y;
+        float pad = Math.max(radius,tipRadius) + 10 * pixelScale + 1;
+        // Clip the visible axial range before allocating a copy. Off-screen tips otherwise
+        // inflate the rectangle, especially at the top of a vertical first-person swing.
+        float lower=0, upper=1;
+        for(int dim=0;dim<2;dim++){
+            float d=dim==0?line.x:line.y;
+            if(Math.abs(d)<.0001f)continue;
+            float origin=dim==0?base.x:base.y;
+            float near=(-pad-origin)/d, far=((dim==0?width:height)+pad-origin)/d;
+            lower=Math.max(lower,Math.min(near,far));
+            upper=Math.min(upper,Math.max(near,far));
+        }
+        if(lower>=upper)return;
+        Vector2f start = new Vector2f(line).mul(lower).add(base);
+        Vector2f end = new Vector2f(line).mul(upper).add(base);
+        pad = Math.max(Mth.lerp(lower,radius,tipRadius),Mth.lerp(upper,radius,tipRadius))+10*pixelScale+1;
+        int x = Math.max(0, Mth.floor(Math.min(start.x, end.x) - pad));
+        int y = Math.max(0, Mth.floor(Math.min(start.y, end.y) - pad));
+        int w = Math.min(width, Mth.ceil(Math.max(start.x, end.x) + pad)) - x;
+        int h = Math.min(height, Mth.ceil(Math.max(start.y, end.y) + pad)) - y;
         // Skip the occasional extreme camera/animation pose rather than copying a broad region.
-        if (w < 2 || h < 2 || (long)w * h > (long)width * height / 5 || w > 4096 || h > 4096) return;
+        if (w < 2 || h < 2 || (long)w * h > (long)width * height / 3 || w > 4096 || h > 4096) return;
 
         try (VfxRenderState state = new VfxRenderState()) {
             if (state.viewport[0] != 0 || state.viewport[1] != 0
@@ -127,6 +141,10 @@ public final class ExcaliburAirRefraction {
             shader.safeGetUniform("BladeBase").set(base.x, base.y);
             shader.safeGetUniform("BladeTip").set(tip.x, tip.y);
             shader.safeGetUniform("BladeRadius").set(radius);
+            shader.safeGetUniform("TipRadius").set(tipRadius);
+            float pressure=bearer.isUsingItem() && bearer.getUseItem()==stack
+                    ? ExcaliburChargePose.ease((bearer.getTicksUsingItem()+mc.getFrameTime())/ExcaliburItem.WIND_CHARGE) : 0F;
+            shader.safeGetUniform("Pressure").set(pressure);
             shader.safeGetUniform("CropOrigin").set((float)x, (float)y);
             shader.safeGetUniform("PatchSize").set((float)patchWidth, (float)patchHeight);
             shader.safeGetUniform("CopiedSize").set((float)w, (float)h);
@@ -147,6 +165,13 @@ public final class ExcaliburAirRefraction {
             unavailable = true;
             LogUtils.getLogger().warn("Invisible Air scene copy disabled for this resource session", error);
         }
+    }
+
+    private static float projectedRadius(Matrix4f projection, Vector2f center, Vector2f side, float y, int w, int h) {
+        var x = project(projection, .093F, y, 0, w, h);
+        var z = project(projection, 0, y, .093F, w, h);
+        if(x==null || z==null)return 0;
+        return (float)Math.hypot(x.sub(center).dot(side),z.sub(center).dot(side));
     }
 
     private static Vector2f project(Matrix4f clip, float x, float y, float z, int w, int h) {

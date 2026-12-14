@@ -1,16 +1,16 @@
 {
   "parent": "starcrowndoll:item/excalibur_mesh",
   "loader": "forge:obj",
-  "model": "starcrowndoll:models/item/excalibur_wind_pressure.obj",
-  "render_type": "minecraft:translucent",
+  "model": "starcrowndoll:models/item/excalibur.obj",
+  "render_type": "starcrowndoll:excalibur_gold",
   "visibility": {
-    "swing_wakes": false
-  },
-  "textures": {
-    "particle": "starcrowndoll:item/excalibur_wind_pressure"
+    "part_1": false,
+    "part_6": false
   },
   "flip_v": true,
-  "emissive_ambient": true,
-  "shade_quads": false,
-  "automatic_culling": false
+  "automatic_culling": false,
+  "shade_quads": true,
+  "textures": {
+    "particle": "starcrowndoll:item/excalibur_sword_atlas"
+  }
 }

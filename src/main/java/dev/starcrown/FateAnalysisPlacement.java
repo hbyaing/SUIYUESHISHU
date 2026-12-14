@@ -10,9 +10,7 @@ import org.joml.Matrix4f; import org.joml.Matrix3f; import org.joml.Vector3f;
 
 /** One upright item transform supplies both the rendered grip and the analysis emitter. */
 public final class FateAnalysisPlacement {
-    public static final float SCALE=.65f;
     public static final float TIP=(2.1f+4.536321f)*1.85f/8.3f*.4f;
-    public static final float COLUMN_BOTTOM=1.836f;
     private static final Map<UUID,Vec3> tips=new HashMap<>();
     private static final Map<UUID,Vec3> grips=new HashMap<>();
     private static Matrix4f view=new Matrix4f();
@@ -36,7 +34,7 @@ public final class FateAnalysisPlacement {
         Matrix4f item;
         if(age<114){
             item=model(grip,yaw);
-            tips.put(owner,grip.add(0,TIP,0));
+            if(age<FateCircuit.END)tips.put(owner,grip.add(0,TIP,0));
         }else{
             // The revealed sword is level with the outstretched arm and follows body yaw.
             item=new Matrix4f(view).translate(p).rotateY((float)Math.toRadians(-yaw))

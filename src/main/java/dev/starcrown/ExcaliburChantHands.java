@@ -47,7 +47,7 @@ public final class ExcaliburChantHands {
         // Vanilla renders only the weapon hand while using a bow, or only the main hand with a loaded crossbow.
         // When that is the support hand, this event is the only opportunity to draw the chanting sword.
         var player = mc.player;
-        if (ExcaliburItem.isConcealed(player.getItemInHand(chantHand))) return;
+        if (!ExcaliburItem.invoking(player.getItemInHand(chantHand))) return;
         boolean swordHandSkipped = player.isUsingItem()
                 ? player.getUsedItemHand() == event.getHand() && (player.getUseItem().is(Items.BOW) || player.getUseItem().is(Items.CROSSBOW))
                 : chantHand == InteractionHand.OFF_HAND && player.getMainHandItem().is(Items.CROSSBOW)
@@ -60,7 +60,7 @@ public final class ExcaliburChantHands {
         var mc = Minecraft.getInstance();
         var stack = event.getItemStack();
         if (event.getHand() != localChargingHand(mc)
-                || !(stack.getItem() instanceof ExcaliburItem) || ExcaliburItem.isConcealed(stack)
+                || !(stack.getItem() instanceof ExcaliburItem) || !ExcaliburItem.invoking(stack)
                 || mc.player.isInvisible()) return;
         grip(event, mc.player, event.getHand(), stack, false);
     }
@@ -101,7 +101,7 @@ public final class ExcaliburChantHands {
         if (mc.getCameraEntity() != player || player.isInvisible()) return;
         var charging = ExcaliburChargePose.chargingHand(player);
         // The revealed chant draws its own pair. Invisible Air keeps a single arm on its hilt.
-        if (charging != null && !ExcaliburItem.isConcealed(stack)) return;
+        if (charging != null && ExcaliburItem.invoking(stack)) return;
         if (!(mc.getEntityRenderDispatcher().getRenderer(player) instanceof PlayerRenderer renderer)) return;
         var weapon = new PoseStack();
         var model = mc.getItemRenderer().getModel(stack, player.level(), player, player.getId() + context.ordinal());

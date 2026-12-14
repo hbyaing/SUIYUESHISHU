@@ -34,6 +34,7 @@ public final class EaChargeStorm extends RenderType {
     }
 
     static void register(RegisterShadersEvent event){
+        EaGale.register(event);
         shader=null;
         try{
             event.registerShader(new ShaderInstance(event.getResourceProvider(),
@@ -104,12 +105,13 @@ public final class EaChargeStorm extends RenderType {
     }
 
     static void world(RenderLevelStageEvent event,LivingEntity owner,float tick,float age,long seed){
-        float strength=rise(55,155,age);
-        boolean pack=ShaderPackCompat.active();
-        if((!pack&&shader==null)||strength<=0)return;
+        float strength=rise(43,145,age);
+        if(strength<=0)return;
+        boolean pack=shader==null || !dev.starcrown.EaAtmosphere.mainTarget();
         Vec3 eye=event.getCamera().getPosition();
         Vec3 position=owner.getPosition(event.getPartialTick());
         if(eye.distanceToSqr(position)>160*160)return;
+        EaGale.draw(event,position,tick,age,seed);
         var pose=event.getPoseStack();
         pose.pushPose();
         try{
@@ -126,16 +128,16 @@ public final class EaChargeStorm extends RenderType {
                 double angle=yaw+band*2.39996+tick*(.018+.012*(1-layer));
                 double radius=(1.9+layer*4.3)*(.58+.42*swell);
                 double height=.72+layer*4.9;
-                double width=(.44+layer*.65)*(.65+.35*swell);
+                double width=(.26+layer*.41)*(.64+.36*swell);
                 float warmth=(float)(late*(1-layer)*.95+.07*Math.sin(band*3.4)+.13);
-                sweep(out,pose,angle,radius,height,width,layer,band,warmth,strength,pack,tick);
+                sweep(out,pose,angle,radius,height,width,layer,band,warmth,strength*.58f,pack,tick);
             }
             float crossing=rise(91,223,age);
             if(crossing>0){
                 for(int wing=0;wing<2;wing++){
                     double angle=yaw+wing*2.7+tick*.024;
                     sweep(out,pose,angle,3.7+wing*.88,3.0+wing*.72,.73+.15*wing,
-                            .6,14+wing,.20f+late*.36f,strength*crossing,pack,tick);
+                            .6,14+wing,.20f+late*.36f,strength*crossing*.48f,pack,tick);
                 }
             }
             float eyeStrength=rise(126,276,age);
@@ -143,7 +145,7 @@ public final class EaChargeStorm extends RenderType {
                 for(int inner=0;inner<3;inner++){
                     double angle=yaw+tick*.046+inner*2.15;
                     sweep(out,pose,angle,1.44+inner*.68,3.50+inner*.19,.24+inner*.08,
-                            .32,10+inner,.73f+.27f*late,strength*eyeStrength,pack,tick);
+                            .32,10+inner,.73f+.27f*late,strength*eyeStrength*.77f,pack,tick);
                 }
             }
             worldLightning(out,pose,localEye,tick,age,seed,strength,pack);

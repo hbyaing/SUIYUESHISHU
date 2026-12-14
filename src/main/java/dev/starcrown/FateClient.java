@@ -95,6 +95,7 @@ public final class FateClient {
     public static void receive(FateNetwork.State s){
         var mc=Minecraft.getInstance();if(mc.level==null||!mc.level.dimension().location().equals(s.dimension()))return;
         if(s.mode()==2){
+            EaAtmosphere.completed(s);
             if(mc.level.getEntity(s.entity()) instanceof net.minecraft.world.entity.player.Player owner)
                 REVEALS.put(s.owner(),new Reveal(s,owner));
             return;
@@ -181,7 +182,8 @@ public final class FateClient {
             var palmClip=new org.joml.Matrix4f(com.mojang.blaze3d.systems.RenderSystem.getProjectionMatrix())
                     .mul(com.mojang.blaze3d.systems.RenderSystem.getModelViewMatrix()).mul(pose.last().pose());
             palmClip.transformProject(-side*6.15f/16,10.6f/16,-1.1f/16,fist);
-            if(!pack)FateVfx.handSurface(age,side,aperture.x,aperture.y,fist.x,fist.y,false);
+            if(pack)FateVfx.captureHand(age,side,aperture,fist);
+            else FateVfx.handSurface(age,side,aperture.x,aperture.y,fist.x,fist.y,false);
             FateDrawHand.draw(renderer,p,arm==HumanoidArm.LEFT,pose,handBuffers,event.getPackedLight(),age);
             if(pack)FatePackRetrieval.handFracture(pose,handBuffers,side,age);
         }finally{pose.popPose();}

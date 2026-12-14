@@ -1,13 +1,10 @@
 package dev.starcrown;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonParser;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
 import dev.eavfx.WeaponPackGeometry;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -17,7 +14,6 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.player.PlayerRenderer;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.Player;
@@ -28,51 +24,20 @@ import org.joml.Matrix4f;
 /** The retrieval ceremony in real geometry. Nothing composites over a shader pack's framebuffers. */
 final class FatePackRetrieval {
     private static final RenderType APERTURE=effect("fate_aperture"), ORB=effect("fate_orb");
-    private static final MultiBufferSource.BufferSource CONDUITS=buffers(65536), KEY=buffers(4096), WIND=buffers(16384),
+    private static final MultiBufferSource.BufferSource KEY=buffers(4096), WIND=buffers(16384),
             APERTURES=buffers(8192), ORBS=buffers(4096);
-    private static final Vec3 Y=new Vec3(0,1,0);
     private static final int SECTORS=20;
     private static final Piece[] PIECES=makePieces();
-    private static List<Segment> paths=List.of();
 
     private FatePackRetrieval(){}
     private static float ease(float age,float start,float end) {return WeaponPackGeometry.smooth((age-start)/(end-start));}
-    private record Segment(Vec3 a,Vec3 b,Vec3 edge1,Vec3 edge2,double radius,int color){}
     private record Piece(double x0,double y0,double x1,double y1,double x2,double y2,double seed){}
     private static MultiBufferSource.BufferSource buffers(int bytes){return MultiBufferSource.immediate(new BufferBuilder(bytes));}
     private static RenderType effect(String name) {
         return RenderType.entityTranslucentEmissive(new ResourceLocation(StarcrownDoll.ID,"textures/weapon_pack/"+name+".png"));
     }
 
-    static void reload(ResourceProvider resources) {
-        try(var reader=resources.openAsReader(FateItemRenderer.id("models/fate/analysis.json"))) {
-            var list=new ArrayList<Segment>();
-            for(var value:JsonParser.parseReader(reader).getAsJsonObject().getAsJsonArray("paths")){
-                var path=value.getAsJsonObject();
-                double radius=path.get("radius").getAsDouble();
-                var color=path.getAsJsonArray("color");
-                int rgb=(int)(color.get(0).getAsFloat()*255)<<16|(int)(color.get(1).getAsFloat()*255)<<8|(int)(color.get(2).getAsFloat()*255);
-                var points=path.getAsJsonArray("points");
-                for(int i=1;i<points.size();i++){
-                    Vec3 a=point(points.get(i-1)),b=point(points.get(i)),axis=b.subtract(a).normalize();
-                    if(axis.lengthSqr()<.5||radius<=0)continue;
-                    Vec3 edge=axis.cross(Math.abs(axis.y)<.9?Y:new Vec3(1,0,0)).normalize().scale(radius);
-                    list.add(new Segment(a,b,edge,axis.cross(edge),radius,rgb));
-                }
-            }
-            paths=List.copyOf(list);
-        } catch(IOException | RuntimeException failure) {
-            paths=List.of();
-            com.mojang.logging.LogUtils.getLogger().warn("Could not load the shader-pack Fate analysis paths",failure);
-        }
-    }
-
-    private static Vec3 point(JsonElement value) {
-        var a=value.getAsJsonArray();
-        return new Vec3(a.get(0).getAsDouble(),a.get(1).getAsDouble(),a.get(2).getAsDouble());
-    }
-
-    static void world(RenderLevelStageEvent event) {
+    static void world(RenderLevelStageEvent event,boolean keyOnly) {
         var mc=Minecraft.getInstance();
         if (mc.level==null || FateClient.CASTS.isEmpty()) return;
         var pose=event.getPoseStack();
@@ -88,14 +53,15 @@ final class FatePackRetrieval {
             if(distance>128*128)continue;
             boolean local=player==mc.player&&mc.options.getCameraType().isFirstPerson();
             boolean left=(player.getMainArm()==HumanoidArm.LEFT)^cast.offhand();
-            if(local&&age<114) {
+            if(local&&age<FateCircuit.END) {
                 FateAnalysisPlacement.local(player,partial,age);
-                if(age<80&&player instanceof AbstractClientPlayer viewer)
+                if(player instanceof AbstractClientPlayer viewer)
                     key(pose,viewer,eye,partial,age,left);
             }
-            if(age<114) {
+            if(keyOnly)continue;
+            if(age<FateCircuit.END) {
                 Vec3 tip=FateAnalysisPlacement.tip(cast.owner());
-                if(tip==null&&age<86) {
+                if(tip==null) {
                     Vec3 forward=Vec3.directionFromRotation(0,player.getViewYRot(partial));
                     Vec3 right=new Vec3(-forward.z,0,forward.x);
                     tip=player.getEyePosition(partial).add(forward.scale(.65)).add(right.scale(left?-.32:.32))
@@ -106,13 +72,11 @@ final class FatePackRetrieval {
                     double yaw=FateAnalysisPlacement.rotation(player.getViewYRot(partial));
                     pose.pushPose();
                     try {
-                        pose.translate(at.x,at.y-FateAnalysisPlacement.COLUMN_BOTTOM*FateAnalysisPlacement.SCALE,at.z);
+                        pose.translate(at.x,at.y,at.z);
                         pose.mulPose(Axis.YP.rotation((float)yaw));
-                        pose.scale(FateAnalysisPlacement.SCALE,FateAnalysisPlacement.SCALE,FateAnalysisPlacement.SCALE);
-                        conduits(pose.last(),age,distance);
-                        pressure(pose.last(),age);
+                        FateCircuit.pack(pose.last(),event.getProjectionMatrix(),age);
                     }finally{pose.popPose();}
-                    float glow=ease(age,12,36)*(1-ease(age,93,114));
+                    float glow=ease(age,0,6)*FateCircuit.remaining(age);
                     if(glow>.01f) {
                         double size=.19*(.82+.18*Math.sin(age*.23));
                         WeaponPackGeometry.quad(ORBS.getBuffer(ORB),pose.last(),at,x.scale(size),y.scale(size),
@@ -133,7 +97,6 @@ final class FatePackRetrieval {
             }
         }
         KEY.endBatch();
-        CONDUITS.endBatch(WeaponPackGeometry.SOLID);
         APERTURES.endBatch(APERTURE);
         WIND.endBatch(WeaponPackGeometry.EMISSIVE);
         WIND.endBatch(ORB);
@@ -153,65 +116,6 @@ final class FatePackRetrieval {
             if(left)renderer.renderLeftHand(pose,KEY,LightTexture.FULL_BRIGHT,player);
             else renderer.renderRightHand(pose,KEY,LightTexture.FULL_BRIGHT,player);
         }finally{pose.popPose();}
-    }
-
-    private static void conduits(PoseStack.Pose pose,float age,double distanceSquared) {
-        float fade=1-ease(age,96,114);
-        if(fade<.012f||paths.isEmpty())return;
-        double height=1.8+32*ease(age,6,66);
-        VertexConsumer out=CONDUITS.getBuffer(WeaponPackGeometry.SOLID);
-        for(var path:paths) {
-            Vec3 a=path.a(),b=path.b();
-            if(Math.min(a.y,b.y)>height || distanceSquared>32*32 && path.radius()<.009
-                    || distanceSquared>15*15 && path.radius()<.005)continue;
-            if(a.y>height)a=a.lerp(b,(a.y-height)/(a.y-b.y));
-            if(b.y>height)b=b.lerp(a,(b.y-height)/(b.y-a.y));
-            if(a.distanceToSqr(b)<1e-9)continue;
-            float bright=(float)Math.exp(-Math.pow((Math.max(a.y,b.y)-height)/.4,2));
-            float r=Math.min(1,(path.color()>>16&255)/255f+bright)*fade;
-            float g=Math.min(1,(path.color()>>8&255)/255f+.22f*bright)*fade;
-            float bl=Math.min(1,(path.color()&255)/255f+.06f*bright)*fade;
-            Vec3 n=path.edge1(),m=path.edge2();
-            // Tiny inner filaments need only two crossing quads; thicker structural paths retain tube faces.
-            if(path.radius()<.012) {
-                face(out,pose,a,b,n,n.scale(-1),r,g,bl);
-                face(out,pose,a,b,m,m.scale(-1),r,g,bl);
-            } else {
-                face(out,pose,a,b,n,m,r,g,bl);face(out,pose,a,b,m,n.scale(-1),r,g,bl);
-                face(out,pose,a,b,n.scale(-1),m.scale(-1),r,g,bl);
-                face(out,pose,a,b,m.scale(-1),n,r,g,bl);
-            }
-        }
-    }
-
-    private static void face(VertexConsumer out,PoseStack.Pose pose,Vec3 a,Vec3 b,Vec3 n,Vec3 m,float r,float g,float bl) {
-        Vec3 normal=b.subtract(a).cross(n.subtract(m)).normalize();
-        WeaponPackGeometry.put(out,pose,a.add(n),normal,.5f,.5f,r,g,bl,1);
-        WeaponPackGeometry.put(out,pose,b.add(n),normal,.5f,.5f,r,g,bl,1);
-        WeaponPackGeometry.put(out,pose,b.add(m),normal,.5f,.5f,r,g,bl,1);
-        WeaponPackGeometry.put(out,pose,a.add(m),normal,.5f,.5f,r,g,bl,1);
-    }
-
-    /** Four red pressure filaments, oscillating radially like the original ray-marched shell. */
-    private static void pressure(PoseStack.Pose pose,float age) {
-        float opacity=ease(age,30,60)*(1-ease(age,95,114));
-        if(opacity<.01f)return;
-        VertexConsumer out=WIND.getBuffer(WeaponPackGeometry.EMISSIVE);
-        for(int w=0;w<4;w++) {
-            Vec3 a=null,sa=null;
-            for(int i=0;i<=48;i++){
-                double u=i/48., theta=6.2831853*(u*(w<2?1.83:-1.23)+w*.247)+(w<2?-1:1)*age*.034;
-                double ry=4.4+29*u, rad=6.96+.55*Math.sin(ry*.44+age*.085+w*.3);
-                Vec3 p=new Vec3(Math.cos(theta)*rad,ry,Math.sin(theta)*rad);
-                Vec3 size=new Vec3(.018*Math.cos(theta),.078,.018*Math.sin(theta));
-                if(a!=null){
-                    float envelope=(float)(Math.sin(Math.PI*u)*(.2+.8*Math.pow(.5+.5*Math.sin(theta*3+ry*.39),2)));
-                    float alpha=opacity*envelope*(w<2?.65f:.33f);
-                    WeaponPackGeometry.stroke(out,pose,a,p,sa,size,0xFD1021,alpha,alpha);
-                }
-                a=p;sa=size;
-            }
-        }
     }
 
     static void handAperture(PoseStack pose,MultiBufferSource buffers,float side,float age) {

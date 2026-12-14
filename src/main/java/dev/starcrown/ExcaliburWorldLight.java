@@ -25,7 +25,7 @@ public abstract class ExcaliburWorldLight extends RenderType {
                 RenderSystem.disableBlend();
                 RenderSystem.defaultBlendFunc();
             });
-    private static ShaderInstance shader, rippleShader;
+    private static ShaderInstance shader, rippleShader, windShader;
 
     private ExcaliburWorldLight(String name, VertexFormat format, VertexFormat.Mode mode, int size,
                                 boolean crumbling, boolean sort, Runnable begin, Runnable end) {
@@ -34,6 +34,24 @@ public abstract class ExcaliburWorldLight extends RenderType {
 
     static RenderType material(ResourceLocation atlas) {
         return material(atlas, "excalibur_world_light", () -> shader);
+    }
+
+    // The air material runs both inside the active hand target and after the world has resolved.
+    // Keep its current framebuffer, blend premultiplied colour and never stamp the depth buffer.
+    static void windProjection(org.joml.Matrix4f transform, boolean hand) {
+        if (windShader == null) return;
+        if (transform != null) windShader.safeGetUniform("WindClip").set(transform);
+        windShader.safeGetUniform("WindSpace").set(transform == null ? 0 : hand ? 2 : 1);
+    }
+
+    static RenderType wind(ResourceLocation atlas) {
+        return create("excalibur_wind", DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS,
+                131072, false, false, CompositeState.builder()
+                        .setShaderState(new ShaderStateShard(() -> windShader))
+                        .setTextureState(new TextureStateShard(atlas, true, false))
+                        .setTransparencyState(WORLD_LIGHT_BLEND)
+                        .setDepthTestState(LEQUAL_DEPTH_TEST).setWriteMaskState(COLOR_WRITE)
+                        .setCullState(NO_CULL).createCompositeState(false));
     }
 
     static RenderType ripples(ResourceLocation atlas) {
@@ -56,6 +74,10 @@ public abstract class ExcaliburWorldLight extends RenderType {
 
     @SubscribeEvent
     public static void registerShader(RegisterShadersEvent event) throws IOException {
+        ExcaliburDawn.register(event);
+        var windId = new ResourceLocation(StarcrownDoll.ID, "excalibur_wind");
+        event.registerShader(new ShaderInstance(event.getResourceProvider(), windId, DefaultVertexFormat.NEW_ENTITY),
+                loaded -> windShader = loaded);
         event.registerShader(new ShaderInstance(event.getResourceProvider(), PROGRAM, DefaultVertexFormat.NEW_ENTITY),
                 loaded -> shader = loaded);
         var rippleId = new ResourceLocation(StarcrownDoll.ID, "excalibur_ground_ripples");

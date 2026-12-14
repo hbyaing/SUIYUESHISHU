@@ -43,6 +43,7 @@ public final class ExcaliburChant {
     public static double skill03Phase(double chantTicks) {
         return (chantTicks - NAME_START_TICK) / SKILL_TICKS;
     }
+    private static final UUID WALK_ID=UUID.fromString("592ae333-ba73-4a2f-9592-a741cc180aee");
     private static final Map<UUID, Cast> ACTIVE = new HashMap<>();
 
     private record Cast(ServerPlayer player, ItemStack sword, Sync sync) {}
@@ -93,9 +94,14 @@ public final class ExcaliburChant {
 
     static void begin(ServerPlayer player, ItemStack sword, InteractionHand hand) {
         if (!player.isAlive() || player.isSpectator() || AvalonItem.isSheltered(player)
-                || player.getItemInHand(hand) != sword || player.getCooldowns().isOnCooldown(sword.getItem())) return;
+                || player.getItemInHand(hand) != sword || ExcaliburCombat.remaining(player,ExcaliburCombat.Skill.LIGHT)>0 || !ExcaliburItem.invoking(sword)) return;
         var sync = new Sync(player.getUUID(), player.level().dimension().location(), hand, player.level().getGameTime(), true, false);
         if (ACTIVE.putIfAbsent(player.getUUID(), new Cast(player, sword, sync)) != null) return;
+        var movement=player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
+        if (movement!=null && movement.getModifier(WALK_ID)==null)
+            movement.addTransientModifier(new net.minecraft.world.entity.ai.attributes.AttributeModifier(WALK_ID,"True name focus",-.48,
+                    net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.MULTIPLY_TOTAL));
+        player.setSprinting(false);
         send(player, sync);
         player.displayClientMessage(Component.translatable("message.starcrowndoll.excalibur.chant"), true);
     }
@@ -107,6 +113,10 @@ public final class ExcaliburChant {
 
     private static void end(Cast cast, boolean completed) {
         ACTIVE.remove(cast.player.getUUID(), cast);
+        var movement=cast.player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
+        if(movement!=null) movement.removeModifier(WALK_ID);
+        ExcaliburItem.finishRitual(cast.player,cast.sword,completed);
+        if (cast.player.getUseItem()==cast.sword) cast.player.stopUsingItem();
         send(cast.player, cast.sync.stopped(completed));
     }
 
@@ -122,14 +132,13 @@ public final class ExcaliburChant {
             if (ACTIVE.get(player.getUUID()) != cast) continue;
             if (player.isRemoved() || !player.isAlive() || player.isSpectator() || AvalonItem.isSheltered(player)
                     || !player.level().dimension().location().equals(cast.sync.dimension)
-                    || player.getItemInHand(cast.sync.hand) != cast.sword || ExcaliburItem.isConcealed(cast.sword)
+                    || player.getItemInHand(cast.sync.hand) != cast.sword || !ExcaliburItem.invoking(cast.sword)
                     || player.isUsingItem() && player.getUsedItemHand() != cast.sync.hand
-                    || player.getCooldowns().isOnCooldown(cast.sword.getItem())) {
+                    || ExcaliburCombat.remaining(player,ExcaliburCombat.Skill.LIGHT)>0) {
                 end(cast, false);
             } else if (player.level().getGameTime() - cast.sync.start >= DURATION) {
                 end(cast, true);
-                if (player.getUseItem() == cast.sword) player.stopUsingItem();
-                ExcaliburItem.fire(player, cast.sword, false);
+                ExcaliburItem.releaseLight(player);
             }
         }
     }
@@ -178,6 +187,17 @@ public final class ExcaliburChant {
 
         static boolean hasActiveCasts() { return !VIEW.isEmpty(); }
 
+        // The client clock can lead the server by a few ticks. Keep only the contact
+        // glint until the actual release arrives. Never predict a beam or extend use.
+        static boolean awaitingRelease(Player player) {
+            var sync = VIEW.get(player.getUUID());
+            if (sync == null || !sync.dimension.equals(player.level().dimension().location())) return false;
+            long age = player.level().getGameTime() - sync.start;
+            var held = player.getItemInHand(sync.hand);
+            return age > DURATION && age <= DURATION + 8 && player.isAlive()
+                    && held.getItem() instanceof ExcaliburItem && !ExcaliburItem.isConcealed(held);
+        }
+
         static void receive(Sync sync) {
             var mc = net.minecraft.client.Minecraft.getInstance();
             var level = mc.level;
@@ -196,7 +216,7 @@ public final class ExcaliburChant {
                     FINISHING.put(sync.owner, new FollowThrough(bearer, bearer.getItemInHand(sync.hand), sync.hand,
                             Math.min(level.getGameTime(), sync.start + DURATION)));
                 }
-                if (sync.completed && mc.player != null && sync.owner.equals(mc.player.getUUID())
+                if (mc.player != null && sync.owner.equals(mc.player.getUUID())
                         && mc.options.keyUse.isDown() && mc.player.getItemInHand(sync.hand).getItem() instanceof ExcaliburItem) {
                     waitForKeyUp = sync.hand;
                     if (mc.player.isUsingItem() && mc.player.getUsedItemHand() == sync.hand) mc.player.stopUsingItem();
@@ -230,6 +250,8 @@ public final class ExcaliburChant {
         }
 
         // A release and a new press can both occur between client ticks.
+        static void blockUntilRelease(InteractionHand hand) { waitForKeyUp=hand; }
+
         private static void useKeyEdge(int action) {
             if (action == GLFW.GLFW_RELEASE || action == GLFW.GLFW_PRESS) waitForKeyUp = null;
         }
@@ -250,7 +272,13 @@ public final class ExcaliburChant {
 
         @SubscribeEvent
         public static void input(InputEvent.InteractionKeyMappingTriggered event) {
-            if (event.isUseItem() && waitForKeyUp != null) {
+            if(!event.isUseItem())return;
+            var player=net.minecraft.client.Minecraft.getInstance().player;
+            if(waitForKeyUp==null && player!=null && !player.isUsingItem() && activeHand(player)!=null){
+                waitForKeyUp=activeHand(player);
+                SevenNetwork.CHANNEL.sendToServer(new ExcaliburCombat.Cancel(waitForKeyUp));
+            }
+            if (waitForKeyUp != null) {
                 event.setSwingHand(false);
                 event.setCanceled(true);
             }

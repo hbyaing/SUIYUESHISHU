@@ -2,7 +2,6 @@
 uniform float Mode;
 uniform float Age;
 uniform float HandSide;
-uniform vec3 CameraLocal;
 in vec3 localPos;
 in vec2 texCoord;
 in vec4 vertexColor;
@@ -14,42 +13,27 @@ float noise(vec3 p){
     return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
                mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);
 }
-float pressure(vec3 p){
-    float t=Age*.085,r=length(p.xz),theta=atan(p.z,p.x),z=p.y/.24;
-    float warp=(noise(vec3(p.xz*.5,z*.12-t*.35))-.5)*2.5;
-    float shell=exp(-1.7*pow((r/.24-(29.0+sin(z*.095-t)*2.7+warp))/.65,2.0));
-    float phase=z*.33+theta*2.0-t+warp*.43;
-    float band=sat((cos(phase)-.967)/.033);
-    float second=sat((cos(z*.21-theta*3.0+t*1.3)-.96)*25.0)*.35;
-    float arc=sat((sin(theta*3.0+z*.08)+.25)*1.7);
-    float height=sat((z-18.0)/12.0)*sat((145.0-z)/18.0);
-    return shell*(band+second)*arc*height;
-}
 void main(){
-    if(Mode<.5){
-        float grow=smoothstep(6.0,66.0,Age),top=1.8+32.0*grow;
-        if(localPos.y>top)discard;
-        float life=1.0-smoothstep(96.0,114.0,Age);
-        if(life<.01)discard;
-        vec3 color=vertexColor.rgb;
-        float scan=exp(-pow((localPos.y-top)/.4,2.0));
-        color+=vec3(1.0,.22,.06)*scan;
-        fragColor=vec4(color*life,1.0);return;
-    }
     if(Mode<1.5){
-        // Boundary cube only: every pressure line is evaluated by this spatial shader.
-        bool inside=all(greaterThan(CameraLocal,vec3(-10.2,3.5,-10.2)))&&all(lessThan(CameraLocal,vec3(10.2,35.0,10.2)));
-        if((inside&&gl_FrontFacing)||(!inside&&!gl_FrontFacing))discard;
-        vec3 rd=normalize(localPos-CameraLocal),inv=1.0/rd;
-        vec3 t0=(vec3(-10.2,3.5,-10.2)-CameraLocal)*inv,t1=(vec3(10.2,35.0,10.2)-CameraLocal)*inv;
-        vec3 nearT=min(t0,t1),farT=max(t0,t1);
-        float a=max(0.0,max(nearT.x,max(nearT.y,nearT.z))),b=min(farT.x,min(farT.y,farT.z));
-        if(b<=a)discard;
-        float sum=0.0,stepSize=(b-a)/48.0;
-        for(int i=0;i<48;i++)sum+=pressure(CameraLocal+rd*(a+(float(i)+.5)*stepSize))*stepSize;
-        float life=smoothstep(30.0,60.0,Age)*(1.0-smoothstep(95.0,114.0,Age));
-        float alpha=(1.0-exp(-sum*2.6))*life;
-        fragColor=vec4(1.0,.012,.024,alpha*.8);return;
+        vec2 q=vec2(fract(texCoord.x*.5)*2.,texCoord.y)*2.-1.;
+        vec2 d=abs(q);
+        float alpha,hot;
+        if(texCoord.x<1.5){
+            hot=1.-smoothstep(.05,.40,d.y);
+            alpha=hot+.34*exp(-4.7*d.y*d.y);
+        }else{
+            float x=exp(-d.y*(38.+115.*d.x)-2.65*d.x);
+            float y=exp(-d.x*(63.+115.*d.y)-4.8*d.y);
+            hot=max(x,y);
+            alpha=hot*1.65+.68*exp(-6.2*length(q*vec2(1.,.63)));
+            alpha*=1.-smoothstep(.76,1.,max(d.x,d.y));
+        }
+        alpha=sat(alpha)*vertexColor.a;
+        if(alpha<.012)discard;
+        vec3 color=vertexColor.rgb*(.53+.68*hot);
+        if(Mode>.5)fragColor=vec4(1.85*color*alpha,gl_FragCoord.z);
+        else fragColor=vec4(color,alpha);
+        return;
     }
     if(Mode<2.5){
         vec2 q=texCoord*2.0-1.0;

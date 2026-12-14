@@ -58,7 +58,7 @@ final class ExcaliburGroundSparks {
             if (player.distanceToSqr(eye) > 80 * 80 || ExcaliburChargePose.chantHand(player) == null) continue;
             float age = ExcaliburChargePose.chargeAge(player, partial);
             if (age >= ExcaliburChant.PREPARE_TICKS + ExcaliburChant.DURATION) continue;
-            if (frame == null) frame = new ExcaliburVisuals.Frame(event, false);
+            if (frame == null) frame = new ExcaliburVisuals.Frame(event, ShaderPackCompat.active());
             ACTIVE.computeIfAbsent(player, unused -> new ExcaliburGroundSparks())
                     .drawField(frame, player, player.getPosition(partial), age);
         }
@@ -90,8 +90,9 @@ final class ExcaliburGroundSparks {
             if (dx * dx + dz * dz > RADIUS * RADIUS) continue;
             double height = .06 + flight * (.74 + .42 * ((i + cycle) % 5));
             double size = .105 + .04 * ((i + cycle) % 4) + .07 * flight;
-            double opacity = Math.sin(Math.PI * flight) * strength;
             Vec3 point = foot.add(0, height, 0);
+            double opacity = Math.sin(Math.PI * flight) * strength
+                    * Math.min(1, Math.max(0, (frame.camera.distanceToSqr(point) - .5) / 2.6));
             if (i % 4 == 3 && age > ExcaliburChant.PREPARE_TICKS) {
                 double wake = Math.min(1, (age - ExcaliburChant.PREPARE_TICKS) / 18.0);
                 Vec3 head = gatheringPoint(foot, center, flight);

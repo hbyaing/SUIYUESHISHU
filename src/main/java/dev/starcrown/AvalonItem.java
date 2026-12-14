@@ -37,6 +37,7 @@ public final class AvalonItem extends Item {
     static final int COOLDOWN = 900;
     private static final String SHELTER_UNTIL = "starcrowndoll_avalon_shelter_until";
     private static final String READY_AT = "starcrowndoll_avalon_ready_at";
+    private static final String COUNTER_PENDING = "starcrowndoll_avalon_counter_pending";
     private static final String NEXT_NOTICE = "starcrowndoll_avalon_next_notice";
     private static final String STORED_SWORD = "AvalonSword";
 
@@ -109,8 +110,10 @@ public final class AvalonItem extends Item {
             return false;
         }
         data.putLong(SHELTER_UNTIL, time + DURATION);
+        data.putBoolean(COUNTER_PENDING,true);
         data.putLong(READY_AT, time + COOLDOWN);
         ExcaliburChant.cancel(player);
+        ExcaliburCombat.sanctuaryStart(player);
         player.stopUsingItem();
         player.clearFire();
         player.fallDistance = 0;
@@ -131,6 +134,9 @@ public final class AvalonItem extends Item {
             player.clearFire();
             player.fallDistance = 0;
             player.setAirSupply(player.getMaxAirSupply());
+        } else if (player.getPersistentData().getBoolean(COUNTER_PENDING)) {
+            player.getPersistentData().remove(COUNTER_PENDING);
+            ExcaliburCombat.sanctuaryEnd(player);
         }
         // Evaluate per bearer so a second copy in another slot never doubles the healing.
         if (player.tickCount % 40 != 0 || player.getHealth() >= player.getMaxHealth() || !carries(player)) return;

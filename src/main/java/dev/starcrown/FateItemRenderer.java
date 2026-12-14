@@ -104,7 +104,7 @@ public final class FateItemRenderer extends BlockEntityWithoutLevelRenderer {
         boolean activeFirst=localCast!=null&&((context==ItemDisplayContext.FIRST_PERSON_LEFT_HAND)==((mc.player.getMainArm()==net.minecraft.world.entity.HumanoidArm.LEFT)^localCast.offhand()));
         if(!sword&&context.firstPerson()&&mc.player!=null&&activeFirst){
             float age=FateClient.localAge(mc.getFrameTime());
-            if(age>=86&&age<143)return;
+            if(age>=FateCircuit.END&&age<143)return;
         }
         var cast=!sword&&FateClient.renderedPlayer!=null&&(context==ItemDisplayContext.THIRD_PERSON_LEFT_HAND||context==ItemDisplayContext.THIRD_PERSON_RIGHT_HAND)?FateClient.CASTS.get(FateClient.renderedPlayer):null;
         if(cast!=null){
@@ -118,7 +118,7 @@ public final class FateItemRenderer extends BlockEntityWithoutLevelRenderer {
                 float age=FateClient.age(cast,mc.getFrameTime());
                 var owner=mc.level.getEntity(cast.entity());
                 FateAnalysisPlacement.hand(pose,cast.owner(),owner==null?cast.yaw():owner.getViewYRot(mc.getFrameTime()),age,context==ItemDisplayContext.THIRD_PERSON_LEFT_HAND);
-                if(age>=86&&age<143)return;
+                if(age>=FateCircuit.END&&age<143)return;
                 if(age>=143&&age<=160)sword=true;
             }
             if(context==ItemDisplayContext.GUI){

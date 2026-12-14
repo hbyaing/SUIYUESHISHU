@@ -65,6 +65,7 @@
   "client": [
     "EternalTitleAlignment",
     "EternalBodyfireOverlay",
+    "EaStormClouds",
     "ExcaliburCamera",
     "ExcaliburAirHand",
     "ExcaliburOculusHand",

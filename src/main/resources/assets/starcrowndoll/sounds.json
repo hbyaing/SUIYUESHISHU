@@ -75,28 +75,10 @@
       }
     ]
   },
-  "excalibur_charge": {
-    "subtitle": "subtitles.starcrowndoll.excalibur_charge",
-    "sounds": [
-      "starcrowndoll:excalibur/charge"
-    ]
-  },
   "excalibur_wind": {
     "subtitle": "subtitles.starcrowndoll.excalibur_wind",
     "sounds": [
       "starcrowndoll:excalibur/wind"
-    ]
-  },
-  "excalibur_beam": {
-    "subtitle": "subtitles.starcrowndoll.excalibur_beam",
-    "sounds": [
-      "starcrowndoll:excalibur/beam"
-    ]
-  },
-  "excalibur_impact": {
-    "subtitle": "subtitles.starcrowndoll.excalibur_impact",
-    "sounds": [
-      "starcrowndoll:excalibur/impact"
     ]
   },
   "excalibur_solid_impact": {
@@ -104,6 +86,7 @@
     "sounds": [
       {
         "name": "starcrowndoll:excalibur/solid_impact",
+        "preload": true,
         "attenuation_distance": 88
       }
     ]

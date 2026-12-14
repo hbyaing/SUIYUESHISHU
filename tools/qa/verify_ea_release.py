@@ -18,7 +18,7 @@ def verify(game):
     assert shake and float(shake[4])==0
     levels = [float(shake[i]) for i in (1,2,3)]
     assert all(x>0 for x in levels) or not any(levels)
-    assert re.search(r'EA RELEASE EVENT ticks=1 gameTime=\d+ contact=3 ', report)
+    assert re.search(r'EA RELEASE EVENT ticks=1 gameTime=\d+ contact=5 ', report)
     match = re.search(r'ROUND lipErrors=0 centre=([^,\n]+),([^\n]+)', report)
     assert match, 'missing circular aperture check'
     cx, cy = map(float, match.groups())
@@ -67,7 +67,7 @@ def verify(game):
     pitch=3*math.tau/slope
     assert 44<pitch<52, pitch
     print(f'PASS | mouth {area[0]} blocks, 0 mismatches | inner area {min(area[1:])}..{max(area[1:])}')
-    print(f'PASS | three helical grooves, measured pitch {pitch:.2f} blocks | impact +3, 1 tick')
+    print(f'PASS | three helical grooves, measured pitch {pitch:.2f} blocks | impact +5, 1 tick')
 
 
 if __name__=='__main__':

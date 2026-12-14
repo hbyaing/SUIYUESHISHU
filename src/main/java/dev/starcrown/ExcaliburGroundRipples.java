@@ -186,7 +186,14 @@ final class ExcaliburGroundRipples {
     }
 
     private static void vertex(ExcaliburVisuals.Frame f, Vec3 center, double x, double z, double y, int color, int glow) {
-        f.vertex(new Vec3(x, y + .018, z), (float)(x - center.x), (float)(z - center.z), color, glow);
+        // This layer uses neither vanilla overlays nor a light map. Carry the
+        // camera in the local patch frame at 1/256 block precision. The four
+        // nearest casters can share one batch without swapping uniforms.
+        f.out.vertex(f.pose, (float)(x - f.camera.x), (float)(y + .023 - f.camera.y), (float)(z - f.camera.z))
+                .color(color >> 16 & 255, color >> 8 & 255, color & 255, glow)
+                .uv((float)(x - center.x), (float)(z - center.z))
+                .overlayCoords((int)Math.round((f.camera.x-center.x)*256), (int)Math.round((f.camera.z-center.z)*256))
+                .uv2((int)Math.round((f.camera.y-y-.023)*256), 0).normal(0, 1, 0).endVertex();
     }
 
     private static int slot(int x, int z) { return (x & 15) | (z & 15) << 4; }

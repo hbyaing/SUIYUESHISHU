@@ -3,11 +3,11 @@ Excalibur and Avalon audio credits
 Kenney Vleugels released the Sci-Fi Sounds and RPG Sounds samples under
 CC0 1.0. See Sci-Fi-Sounds.txt and RPG-Sounds.txt in this directory.
 
-The public build uses a two-part, non-vocal charging sound for Excalibur.
-The mix in assets/starcrowndoll/sounds/excalibur/chant.ogg is made from
-three effects in that directory: charge.ogg, sanctuary.ogg and reveal.ogg.
-The sample credits and reproduction instructions are in docs/EXCALIBUR_ASSETS.md.
-
-The solid-impact detonation in sounds/excalibur/solid_impact.ogg is an
-original synthesis for this mod. Its reproducible source is
-tools/fate/excalibur_solid_impact.py. It contains no third-party samples.
+The single impact sound solid_impact.ogg is synthesized using
+tools/fate/excalibur_solid_impact.py. It contains no external samples.
+The Japanese voice track chant.ogg is the unmodified 48 kHz recording
+from the supplied Excalibur-Saber-JA-1.20.56 resource pack.
+It contains two lines performed by Ayako Kawasumi for the Honkai: Star
+Rail / Fate collaboration. Rights remain with the respective owners.
+The remaining cues for Invisible Air, Avalon and ordinary strikes retain
+their Kenney sample credits. See docs/EXCALIBUR_ASSETS.md.

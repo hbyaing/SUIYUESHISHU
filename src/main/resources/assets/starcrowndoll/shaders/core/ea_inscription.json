@@ -1,0 +1,11 @@
+{
+  "blend":{"func":"add","srcrgb":"srcalpha","dstrgb":"1-srcalpha"},
+  "vertex":"starcrown_ea:ea_tempest",
+  "fragment":"starcrowndoll:ea_inscription",
+  "attributes":["Position","UV0"],
+  "samplers":[{"name":"Sampler0"}],
+  "uniforms":[
+    {"name":"Age","type":"float","count":1,"values":[0]},
+    {"name":"Aspect","type":"float","count":1,"values":[1]}
+  ]
+}

@@ -38,13 +38,6 @@ public final class AvalonClient {
                 ItemProperties.register(StarcrownDoll.EXCALIBUR.get(),
                     new ResourceLocation(StarcrownDoll.ID, "concealed"),
                     (stack, level, entity, seed) -> ExcaliburItem.isConcealed(stack) ? 1 : 0);
-                ItemProperties.register(StarcrownDoll.EXCALIBUR.get(), new ResourceLocation(StarcrownDoll.ID, "wind_swing"),
-                    (stack, level, entity, seed) -> {
-                        if (entity == null || !entity.swinging || entity.swingingArm == null
-                                || entity.getItemInHand(entity.swingingArm) != stack) return 0;
-                        float progress = entity.getAttackAnim(Minecraft.getInstance().getFrameTime());
-                        return progress > .16f && progress < .76f ? 1 : 0;
-                    });
                 ItemProperties.register(StarcrownDoll.AVALON.get(), new ResourceLocation(StarcrownDoll.ID, "sheathed"),
                     (stack, level, entity, seed) -> AvalonItem.isSheathed(stack) ? 1 : 0);
             });

@@ -46,13 +46,13 @@ public abstract class ExcaliburGold extends RenderType {
     }
 
     public static RenderType displayMaterial(RenderType original) {
-        // Only our OBJ metal changes. Do not turn the separate translucent Invisible Air mesh opaque.
+        // Let the pack light the opaque grip and crossguard. The air ribbons use a separate pass.
         return original == ITEM && ShaderPackCompat.active() ? Sheets.solidBlockSheet() : original;
     }
 
     /** Each buffered item retains its bearer's intensity until the batch is actually drawn. */
     public static MultiBufferSource heldMaterial(MultiBufferSource buffers, LivingEntity bearer, ItemStack stack,
-                                                ItemDisplayContext display, boolean leftHand) {
+                                                ItemDisplayContext display, boolean leftHand, com.mojang.blaze3d.vertex.PoseStack pose) {
         if (!(stack.getItem() instanceof ExcaliburItem) || !(bearer instanceof Player player)
                 || ExcaliburItem.isConcealed(stack)) return buffers;
         if (!display.firstPerson() && display != ItemDisplayContext.THIRD_PERSON_LEFT_HAND
@@ -66,14 +66,18 @@ public abstract class ExcaliburGold extends RenderType {
                 + .20F * ExcaliburChargePose.ease(chant / ExcaliburChant.LAST_LINE_TICK)
                 + .17F * ExcaliburChargePose.ease((chant - ExcaliburChant.LAST_LINE_TICK) / 45F);
         int step = Math.round(power * 64F);
-        if (step == 0) return buffers;
-        if (ShaderPackCompat.active()) {
-            if (ShaderPackCompat.shadowPass()) return buffers; // only the real silhouette belongs in the shadow map
-            RenderType metal = Sheets.solidBlockSheet();
-            return type -> type == metal ? new LitBlade(buffers.getBuffer(type), step) : buffers.getBuffer(type);
-        }
-        if (CHARGE[step] == null) CHARGE[step] = material(step);
-        return type -> buffers.getBuffer(type == ITEM ? CHARGE[step] : type);
+        var plane=ExcaliburUnseal.plane(pose,player,stack,display,leftHand,age);
+        if (step==0 && plane==null) return buffers;
+        boolean pack=ShaderPackCompat.active();
+        RenderType metal=pack?Sheets.solidBlockSheet():ITEM;
+        if(!pack && CHARGE[step]==null)CHARGE[step]=material(step);
+        return type->{
+            if(type!=metal)return buffers.getBuffer(type);
+            VertexConsumer result=buffers.getBuffer(pack?type:CHARGE[step]);
+            if(pack && !ShaderPackCompat.shadowPass())result=new LitBlade(result,step);
+            if(plane!=null)result=new ExcaliburUnseal(result,plane);
+            return result;
+        };
     }
 
     /** Send the original OBJ normals, UVs and overlay through the native material. Only blade

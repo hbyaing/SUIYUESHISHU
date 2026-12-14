@@ -2,6 +2,9 @@ package dev.eavfx;
 
 import com.mojang.logging.LogUtils;
 import dev.starcrown.EaSkill;
+import dev.starcrown.EaVoice;
+import dev.starcrown.EaTempestFlash;
+import dev.starcrown.VfxClientConfig;
 import dev.starcrown.StarcrownDoll;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -10,10 +13,9 @@ import java.util.List;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
-import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.util.Mth;
 import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
@@ -35,6 +37,8 @@ public final class EaClient {
     private static final List<EaNetwork.Impact> WAITING_AUDIO=new ArrayList<>();
     private static final Map<Long,Long> CHANT_CUES=new LinkedHashMap<>();
     private static ClientLevel lastLevel;
+    private static final org.joml.Matrix4f stormView=new org.joml.Matrix4f();
+    private static boolean capturedView;
 
     private static final class Visual {
         final EaNetwork.CastPacket packet;
@@ -44,6 +48,8 @@ public final class EaClient {
         boolean gripEnded;
         final int mainSlot;
         FollowingSound chant,spin,blast;
+        Thunder thunder;
+        int lastThunder=-1;
         Visual(EaNetwork.CastPacket packet,ClientLevel level){
             this.packet=packet;
             receivedTick=level.getGameTime();
@@ -52,70 +58,90 @@ public final class EaClient {
         }
         void startSpin(Minecraft mc){
             if(spin!=null||trackedOwner==null||!trackedOwner.isAlive())return;
-            spin=new FollowingSound(mc.level,packet,StarcrownDoll.EA_SPIN.get(),true);
+            spin=new FollowingSound(trackedOwner,packet,StarcrownDoll.EA_SPIN.get(),true);
             mc.getSoundManager().play(spin);
+        }
+        void lightning(Minecraft mc,long age){
+            if(age<0 || !usingEnuma(trackedOwner) || VfxClientConfig.EA_THUNDER_VOLUME.get()<=0)return;
+            float shown=EaChargeStorm.sequenceAge(age,packet.chantTicks());
+            if(shown<103 || age>=EaServer.CHARGE_TICKS+packet.chantTicks()-12)return;
+            int cycle=EaTempestFlash.thunder(age,packet.seed());
+            if(cycle<=lastThunder)return;
+            lastThunder=cycle;
+            if(thunder!=null)thunder.cancel(mc);
+            thunder=new Thunder(trackedOwner,packet,age,cycle);
+            mc.getSoundManager().play(thunder);
         }
         void stop(Minecraft mc){
             if(chant!=null)chant.cancel(mc);
             if(blast!=null)blast.cancel(mc);
+            if(thunder!=null)thunder.cancel(mc);
             stopSpin(mc);
         }
         void stopSpin(Minecraft mc){
             if(spin!=null){spin.cancel(mc);spin=null;}
         }
     }
-    private static final class FollowingSound extends AbstractTickableSoundInstance {
-        private final ClientLevel level;
+    private static final class FollowingSound extends EaVoice {
         private final EaNetwork.CastPacket packet;
-        FollowingSound(ClientLevel level,EaNetwork.CastPacket packet,SoundEvent event,boolean loop){
-            super(event,SoundSource.PLAYERS,RandomSource.create());
-            this.level=level;
+        FollowingSound(LivingEntity owner,EaNetwork.CastPacket packet,SoundEvent event,boolean loop){
+            super(owner,event,loop?.90f:packet.phase()==1?.60f:1f,packet.phase()==1?64:32,RandomSource.create());
             this.packet=packet;
             looping=loop;
             delay=0;
-            volume=loop?.90f:packet.phase()==1?.60f:1f;
             pitch=1.0f;
-            x=packet.origin().x;
-            y=packet.origin().y;
-            z=packet.origin().z;
-            var owner=level.getEntity(packet.entityId());
-            if(owner!=null){x=owner.getX();y=owner.getEyeY();z=owner.getZ();}
         }
-        void cancel(Minecraft mc){
-            stop();
-            mc.getSoundManager().stop(this);
-        }
-        @Override public void tick(){
-            var owner=level.getEntity(packet.entityId());
-            long age=level.getGameTime()-packet.startTick();
+        @Override protected boolean advance(){
+            long age=caster.level().getGameTime()-packet.startTick();
             int limit=packet.phase()==1?EaAudioConfig.RELEASE_SOUND_TICKS:
                     EaServer.CHARGE_TICKS+packet.chantTicks()+EaServer.PREPARE_TIMEOUT+10;
-            if(Minecraft.getInstance().level!=level||age>=limit
-                    ||owner==null||!owner.isAlive()){stop();return;}
-            x=owner.getX();y=owner.getEyeY();z=owner.getZ();
+            if(age>=limit)return false;
             if(looping){
-                float duck=net.minecraft.util.Mth.clamp((age-EaServer.CHARGE_TICKS+3)/7f,0,1);
-                volume=.90f-.62f*duck;
+                float duck=Mth.clamp((age-EaServer.CHARGE_TICKS+3)/7f,0,1);
+                gain=.90f-.62f*duck;
             }else if(packet.phase()==1){
                 float duck=Mth.clamp((age-EaServer.DETONATION_TICK+5)/5f,0,1);
-                volume=.60f-.50f*duck;
+                gain=.60f-.50f*duck;
             }
+            return true;
+        }
+    }
+
+    /** Use the installed game's weather recordings. No world lightning or server sound is spawned. */
+    private static final class Thunder extends EaVoice {
+        private final EaNetwork.CastPacket packet;
+        private final long onset;
+        private static float level(long age,EaNetwork.CastPacket packet){
+            long remaining=EaServer.CHARGE_TICKS+packet.chantTicks()-age;
+            // Reduce thunder alone during the chant, then fade it into the release.
+            float duck=age>=EaServer.CHARGE_TICKS && remaining>0 ? .45f : 1;
+            return (float)(VfxClientConfig.EA_THUNDER_VOLUME.get()*duck*smooth(remaining/14.));
+        }
+        Thunder(LivingEntity caster,EaNetwork.CastPacket packet,long age,int cycle){
+            super(caster,SoundEvents.LIGHTNING_BOLT_THUNDER,level(age,packet),32,
+                    RandomSource.create(packet.seed()^((long)cycle*0x9e3779b97f4a7c15L)));
+            this.packet=packet;
+            onset=age;
+            pitch=.91f+.035f*((packet.seed()+cycle)&3);
+        }
+        @Override protected boolean advance(){
+            long age=caster.level().getGameTime()-packet.startTick();
+            long elapsed=age-onset;
+            if(elapsed>=2*EaTempestFlash.PERIOD || !usingEnuma(caster))return false;
+            gain=(float)(level(age,packet)*(1-smooth((elapsed-53)/30.)));
+            return gain>.0001;
         }
     }
 
     /** Not tied to the casting item's lifetime. The six-second tail outlives the beam. */
-    private static final class DetonationSound extends AbstractTickableSoundInstance {
+    private static final class DetonationSound extends EaVoice {
         private final EaNetwork.Impact cue;
-        DetonationSound(EaNetwork.Impact cue,boolean self,double range){
-            super(StarcrownDoll.EA_DETONATION.get(),SoundSource.PLAYERS,RandomSource.create());
+        DetonationSound(LivingEntity owner,EaNetwork.Impact cue){
+            super(owner,StarcrownDoll.EA_DETONATION.get(),.93f,96,RandomSource.create());
             this.cue=cue;
-            attenuation=SoundInstance.Attenuation.NONE;
-            relative=self;
-            volume=self?.93f:(float)(.95*(1-smooth(range/208.)));
-            if(!self){x=cue.center().x;y=cue.center().y;z=cue.center().z;}
         }
-        @Override public void tick(){
-            if(Minecraft.getInstance().level!=lastLevel || IMPACTS.get(cue.id())!=cue)stop();
+        @Override protected boolean advance(){
+            return IMPACTS.get(cue.id())==cue;
         }
     }
 
@@ -143,8 +169,8 @@ public final class EaClient {
         CASTS.put(packet.castId(),current);
         while(CASTS.size()>32)CASTS.remove(CASTS.keySet().iterator().next()).stop(mc);
         if(packet.phase()==0)current.startSpin(mc);
-        if(packet.phase()==1&&mc.level.getGameTime()-packet.startTick()<10){
-            current.blast=new FollowingSound(mc.level,packet,StarcrownDoll.EA_BLAST.get(),false);
+        if(packet.phase()==1&&current.trackedOwner!=null&&mc.level.getGameTime()-packet.startTick()<10){
+            current.blast=new FollowingSound(current.trackedOwner,packet,StarcrownDoll.EA_BLAST.get(),false);
             mc.getSoundManager().play(current.blast);
         }
     }
@@ -164,10 +190,8 @@ public final class EaClient {
 
     private static void playDetonation(Minecraft mc,EaNetwork.Impact cue){
         if(IMPACTS.get(cue.id())!=cue)return;
-        double range=mc.gameRenderer.getMainCamera().getPosition().distanceTo(cue.center());
-        boolean self=mc.player!=null && mc.player.getId()==cue.ownerId();
-        if((self || range<208) && mc.level.getGameTime()-cue.start()<10)
-            mc.getSoundManager().play(new DetonationSound(cue,self,range));
+        if(mc.level.getGameTime()-cue.start()<10 && mc.level.getEntity(cue.ownerId()) instanceof LivingEntity owner
+                && owner.isAlive())mc.getSoundManager().play(new DetonationSound(owner,cue));
     }
 
     private static double smooth(double x){
@@ -277,6 +301,30 @@ public final class EaClient {
         return -1;
     }
 
+    /** Shared, interpolated clock for the eclipse. The closest sufficiently strong storm
+     * owns the horizon. Local wind geometry is still emitted independently per caster. */
+    public record Storm(Vec3 center,float age,float clock,float influence,long seed,java.util.UUID owner) {}
+
+    public static Storm storm(Vec3 eye,float partial){
+        if(lastLevel==null || lastLevel!=Minecraft.getInstance().level || CASTS.isEmpty())return null;
+        Storm best=null;
+        for(Visual v:CASTS.values()){
+            var p=v.packet;
+            if(p.phase()!=0 || !(lastLevel.getEntity(p.entityId()) instanceof LivingEntity owner)
+                    || !usingEnuma(owner) || v.trackedOwner!=null && owner!=v.trackedOwner)continue;
+            Vec3 center=owner.getPosition(partial);
+            float dist=(float)eye.distanceTo(center);
+            if(dist>=144)continue;
+            float age=lastLevel.getGameTime()-p.startTick()+partial;
+            if(age<0)continue;
+            float mapped=EaChargeStorm.sequenceAge(Math.min(age,EaServer.CHARGE_TICKS+p.chantTicks()),p.chantTicks());
+            float strength=1-WeaponPackGeometry.smooth((dist-42)/102);
+            if(best==null || strength>best.influence() || strength==best.influence() && center.distanceToSqr(eye)<best.center().distanceToSqr(eye))
+                best=new Storm(center,mapped,age,strength,p.seed(),owner.getUUID());
+        }
+        return best;
+    }
+
     public static float visualTick(){
         var mc=Minecraft.getInstance();
         return mc.level==null?0:(mc.level.getGameTime()%100000)+mc.getFrameTime();
@@ -314,15 +362,18 @@ public final class EaClient {
                         ||entity==null&&time-visual.receivedTick>10){
                     visual.stop(mc);iterator.remove();continue;
                 }
-                if(entity instanceof LivingEntity owner){visual.trackedOwner=owner;visual.startSpin(mc);}
+                if(entity instanceof LivingEntity owner){
+                    visual.trackedOwner=owner;visual.startSpin(mc);
+                    visual.lightning(mc,age);
+                }
             }
             if(packet.phase()!=0||visual.chantStarted||age<EaServer.CHARGE_TICKS)continue;
             var source=mc.level.getEntity(packet.entityId());
-            if(source==null)continue;
+            if(!(source instanceof LivingEntity owner))continue;
             visual.chantStarted=true;
             if(age>EaServer.CHARGE_TICKS+3)continue;
             if(CHANT_CUES.putIfAbsent(packet.castId(),packet.startTick()+EaServer.CHARGE_TICKS+3)!=null)continue;
-            visual.chant=new FollowingSound(mc.level,packet,StarcrownDoll.EA_CHANT.get(),false);
+            visual.chant=new FollowingSound(owner,packet,StarcrownDoll.EA_CHANT.get(),false);
             mc.getSoundManager().play(visual.chant);
         }
         EaChantMusic.update(mc, hasAudibleChant(mc));
@@ -331,17 +382,16 @@ public final class EaClient {
     private static boolean hasAudibleChant(Minecraft mc){
         if(mc.options.getSoundSourceVolume(SoundSource.MASTER)<=0 || mc.options.getSoundSourceVolume(SoundSource.PLAYERS)<=0)
             return false;
-        var listener=mc.gameRenderer.getMainCamera().getPosition();
         for(Visual visual:CASTS.values()){
             var chant=visual.chant;
             if(chant==null || !mc.getSoundManager().isActive(chant))continue;
-            double range=chant.getSound().getAttenuationDistance()*Math.max(1f,chant.getVolume());
-            if(listener.distanceToSqr(chant.getX(),chant.getY(),chant.getZ())<range*range)return true;
+            if(chant.getVolume()>.001f)return true;
         }
         return false;
     }
 
     private static void reset(Minecraft mc){
+        capturedView=false;
         CASTS.values().forEach(visual->visual.stop(mc));
         CASTS.clear();
         IMPACTS.clear();
@@ -354,17 +404,39 @@ public final class EaClient {
     @SubscribeEvent public static void render(RenderLevelStageEvent event){
         if((CASTS.isEmpty() && IMPACTS.isEmpty()) || lastLevel==null || Minecraft.getInstance().level!=lastLevel)return;
         boolean particles=event.getStage()==RenderLevelStageEvent.Stage.AFTER_PARTICLES;
-        if(!particles && event.getStage()!=RenderLevelStageEvent.Stage.AFTER_WEATHER)return;
+        boolean late=event.getStage()==RenderLevelStageEvent.Stage.AFTER_LEVEL;
+        if(!particles && !late && event.getStage()!=RenderLevelStageEvent.Stage.AFTER_WEATHER)return;
         if(dev.starcrown.ShaderPackCompat.shadowPass())return;
-        // Clouds are drawn after particles. Keep Fabulous and shader packs on their own target.
-        boolean release=particles==(dev.starcrown.ShaderPackCompat.active() || Minecraft.useShaderTransparency());
-        if(!particles && !release)return;
+        // EaAtmosphere runs at HIGHEST. Only charge geometry follows its deferred composite.
+        // Keep release and impact on their established passes, even during the fade.
+        boolean deferred=dev.starcrown.ShaderPackCompat.active() || Minecraft.useShaderTransparency();
+        if(particles && deferred){
+            stormView.set(event.getPoseStack().last().pose());
+            capturedView=true;
+        }
+        boolean storm=deferred?late:particles;
+        boolean release=!late && particles==deferred;
+        if(!storm && !release)return;
+        if(late && !capturedView)return;
+        var pose=event.getPoseStack();
+        if(late){
+            // LevelRenderer has already popped its world transform at AFTER_LEVEL.
+            capturedView=false;
+            pose.pushPose();
+            pose.last().pose().set(com.mojang.blaze3d.systems.RenderSystem.getModelViewMatrix()).invert().mul(stormView);
+            pose.last().normal().set(pose.last().pose()).invert().transpose();
+        }
+        try{renderEffects(event,storm,release);}
+        finally{if(late)pose.popPose();}
+    }
+
+    private static void renderEffects(RenderLevelStageEvent event,boolean storm,boolean release){
         var frames=new ArrayList<EaFrame>();
         double time=lastLevel.getGameTime()+event.getPartialTick();
         for(Visual visual:CASTS.values()){
             var packet=visual.packet;
             float age=(float)(time-packet.startTick());
-            if(particles&&packet.phase()==0&&age>=0
+            if(storm&&packet.phase()==0&&age>=0
                     &&lastLevel.getEntity(packet.entityId()) instanceof LivingEntity owner&&usingEnuma(owner)
                     &&(visual.trackedOwner==null||visual.trackedOwner==owner)){
                 float charge=Math.min(age,EaServer.CHARGE_TICKS+packet.chantTicks()-.001f);
@@ -395,6 +467,8 @@ public final class EaClient {
             EaChargeShader.register(event);
             EaChargeStorm.register(event);
             EaNova.register(event);
+            dev.starcrown.EaAtmosphere.register(event);
+            dev.starcrown.FateInscription.register(event);
         }
     }
 }

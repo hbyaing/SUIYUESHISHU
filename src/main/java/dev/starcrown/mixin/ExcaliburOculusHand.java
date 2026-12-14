@@ -1,6 +1,7 @@
 package dev.starcrown.mixin;
 
-import dev.starcrown.ExcaliburWindCompat;
+import dev.starcrown.ExcaliburItem;
+import dev.starcrown.ShaderPackCompat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.InteractionHand;
 import org.spongepowered.asm.mixin.Mixin;
@@ -18,7 +19,8 @@ public abstract class ExcaliburOculusHand {
             cancellable = true, remap = false, require = 0)
     private void starcrown$windIsTranslucent(InteractionHand hand, CallbackInfoReturnable<Boolean> result) {
         var player = Minecraft.getInstance().player;
-        if (player != null && ExcaliburWindCompat.translucentHand(player.getItemInHand(hand))) {
+        if (player != null && ShaderPackCompat.active() && player.getItemInHand(hand).getItem() instanceof ExcaliburItem
+                && ExcaliburItem.isConcealed(player.getItemInHand(hand))) {
             result.setReturnValue(true);
         }
     }
