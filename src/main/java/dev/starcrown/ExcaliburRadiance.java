@@ -27,7 +27,8 @@ final class ExcaliburRadiance {
     private static final Vec3 UP=new Vec3(0,1,0);
     private static final BlendMode OPAQUE=new BlendMode();
     private record Key(double tick,Vec3 base,Vec3 tip){}
-    private record ProjectedHand(Vector3f base,Vector3f tip){}
+    private record ProjectedHand(Vector3f base,Vector3f tip,double time){}
+    private static final ArrayDeque<Key> handCuts=new ArrayDeque<>();
     private static ProjectedHand handPass;
     private static final Map<UUID,ArrayDeque<Key>> cuts=new HashMap<>();
     private final ExcaliburVisuals.Frame f;
@@ -47,15 +48,15 @@ final class ExcaliburRadiance {
             // current sockets only, so the pack never alpha-tests the translucent sheet.
             Matrix4f clip=new Matrix4f(RenderSystem.getProjectionMatrix()).mul(RenderSystem.getModelViewMatrix());
             handPass=new ProjectedHand(clip.transformProject((float)root.x,(float)root.y,(float)root.z,new Vector3f()),
-                    clip.transformProject((float)tip.x,(float)tip.y,(float)tip.z,new Vector3f()));
+                    clip.transformProject((float)tip.x,(float)tip.y,(float)tip.z,new Vector3f()),t);
             return;
         }
         new ExcaliburRadiance(buffers).bladeLight(root,tip,t,true);
     }
 
     static void beginFrame(){handPass=null;}
-    static void clear(){cuts.clear();beginFrame();}
-    private void projectHand(double t){
+    static void clear(){cuts.clear();handCuts.clear();beginFrame();}
+    private void projectHand(){
         if(handPass==null || !handPass.base.isFinite() || !handPass.tip.isFinite())return;
         Matrix4f unproject=new Matrix4f(RenderSystem.getProjectionMatrix()).mul(RenderSystem.getModelViewMatrix())
                 .mul(f.pose).invert();
@@ -64,12 +65,13 @@ final class ExcaliburRadiance {
         Vector3f b=unproject.transformProject(handPass.tip.x,handPass.tip.y,.87f,new Vector3f());
         if(!a.isFinite() || !b.isFinite())return;
         Vec3 root=f.camera.add(a.x,a.y,a.z),tip=f.camera.add(b.x,b.y,b.z);
-        bladeLight(root,tip,t,true);
+        bladeLight(root,tip,handPass.time(),true);
     }
     static void draw(RenderLevelStageEvent event,ClientLevel level,float partial){
-        double now=level.getGameTime()+partial;
+        double now=ExcaliburVisuals.beamClock()+partial;
         cuts.values().removeIf(q->q.isEmpty() || now-q.peekLast().tick>8 || now<q.peekLast().tick);
         var painter=new ExcaliburRadiance(event);
+        if(handPass!=null)painter.projectHand();
         if(ExcaliburChant.Client.hasActiveCasts())for(var p:level.players()){
             double t=ExcaliburChant.elapsed(p);
             boolean contact=ExcaliburChant.Client.awaitingRelease(p);
@@ -78,18 +80,19 @@ final class ExcaliburRadiance {
             var base=p.getPosition(partial);
             Vec3 forward=Vec3.directionFromRotation(0,p.getViewYRot(partial));
             boolean hand=p==event.getCamera().getEntity() && !event.getCamera().isDetached();
-            if(hand && handPass!=null)painter.projectHand(t+partial);
             if(contact){
                 var history=cuts.get(p.getUUID());
                 if(history!=null)painter.trail(history,now);
-                Vec3 point=p.getEyePosition(partial).add(p.getViewVector(partial).scale(1.85));
+                Vec3 point=base.add(forward.scale(1.85)).add(0,1,0);
+                if(!hand && socket!=null)painter.ascent(painter.world(socket.foot()),painter.world(socket.tip()),232,false);
                 painter.star(point,hand?1.15:3.5,-.34,CREAM,.75);
                 painter.glow(point,1.65,1.35,AMBER,.4);
                 continue;
             }
             Vec3 root=socket==null||hand?base.add(forward.scale(.54)).add(0,1.46,0):painter.world(socket.foot());
             Vec3 tip=socket==null||hand?root.add(0,1.06,0):painter.world(socket.tip());
-            painter.gather(base,root,tip,forward,t+partial,hand);
+            var stroke=ExcaliburChant.Client.swordStroke(p,partial);
+            painter.gather(base,root,tip,forward,stroke==null?t+partial:stroke.tick(),hand);
             if(!hand && socket!=null && t>=216)painter.history(p.getUUID(),now,root,tip);
         }
         for(var active:ExcaliburVisuals.activeEffects()){
@@ -98,7 +101,7 @@ final class ExcaliburRadiance {
             double t=active.age(level.getGameTime())+partial;
             if(t<0 || t>=ExcaliburVisuals.RELEASE_VISUAL_TICKS)continue;
             if(t<25){
-                painter.release(cue.start(),cue.end(),t);
+                painter.release(cue.path(),t);
                 var p=level.getEntity(cue.owner());
                 if(p!=null && t<7 && cuts.containsKey(p.getUUID()))painter.trail(cuts.get(p.getUUID()),now);
             }
@@ -172,7 +175,6 @@ final class ExcaliburRadiance {
     private void gather(Vec3 base,Vec3 root,Vec3 tip,Vec3 forward,double t,boolean hand){
         double gather=fade(t,0,36),opened=fade(t,101,110)*(1-fade(t,145,160));
         double held=fade(t,145,182),finish=fade(t,207,228),draw=gather*(1-fade(t,222,232));
-        double collapse=fade(t,210,231);
         Vec3 side=forward.cross(UP);
         if(!hand){
             Vec3 heart=root.lerp(tip,.62);
@@ -184,7 +186,7 @@ final class ExcaliburRadiance {
             if(t>96)bladeLight(root,tip,t,false);
         }
         for(int i=0;i<3;i++){
-            double r=(3.1+i*1.68)*(1-.64*collapse);
+            double r=(3.1+i*1.68);
             Vec3 p=base.add(0,.21+.33*i+.32*Math.sin(.078*t+i)+held*.85,0);
             curl(p,UP,forward,side,r,.46+i*.44,i*2.09+t*(.029+.009*i),3.95,
                     .15+.088*i,i==1?CREAM:YELLOW,draw*(.32+.26*held+.32*opened),-.015*t+i);
@@ -193,7 +195,7 @@ final class ExcaliburRadiance {
         for(int i=0;i<78;i++){
             double seed=frac(i*.618034+.43),u=frac(i*.2473+t*(.0105+.006*seed));
             double theta=TAU*seed+.47*u+t*.006;
-            double reach=(1.7+frac(i*.4321)*6.6)*(1-.61*collapse);
+            double reach=(1.7+frac(i*.4321)*6.6);
             double y=.05+u*u*(3.6+3*frac(i*.713)+4*opened);
             Vec3 p=base.add(horizontal(theta).scale(reach)).add(0,y,0);
             double pull=fade(u,.38,1)*(.24+.73*held);
@@ -219,19 +221,25 @@ final class ExcaliburRadiance {
         trail(q,now);
     }
     private void trail(ArrayDeque<Key> q,double now){
-        while(!q.isEmpty()&&now-q.peekFirst().tick>6.5)q.removeFirst();
+        while(!q.isEmpty() && now-q.peekFirst().tick>6.5)q.removeFirst();
+        if(q.size()<2)return;
         Vec3 last=null,half=null;
         double previous=0,tex=0;
+        // Ease both rails into the moving edge, including the last sample retained
+        // after contact. Keep the texture phase stable as the deque sheds old keys.
+        double head=q.peekLast().tick;
+        double begin=q.peekFirst().tick;
         for(var key:q){
-            double w=1-fade(now-key.tick,0,6.5);
-            Vec3 p=key.base.lerp(key.tip,1.47),h=key.tip.subtract(key.base).scale(1.28);
+            double edge=fade(key.tick-begin,0,1.05)*fade(head-key.tick,0,.76);
+            double w=(1-fade(now-key.tick,.26,6.5))*edge;
+            Vec3 p=key.base.lerp(key.tip,1.47);
+            Vec3 h=key.tip.subtract(key.base).scale(1.28*Math.sqrt(w));
+            double next=(key.tick-head)*.19;
             if(last!=null){
-                double next=tex+last.distanceTo(p)*.41;
                 strip(SILK,last,p,half,h,tex,next,AMBER,.89*previous,.89*w);
                 strip(LINE,last.add(half.scale(.45)),p.add(h.scale(.45)),half.scale(.31),h.scale(.31),0,1,WHITE,previous,w);
-                tex=next;
             }
-            last=p;half=h;previous=w;
+            last=p;half=h;previous=w;tex=next;
         }
     }
 
@@ -288,7 +296,7 @@ final class ExcaliburRadiance {
 
     /** The wave grows along the same clipped ray as its core. Each station is
      * fixed in world space. Its blade opens once, then disintegrates in place. */
-    private void breakers(Vec3 start, Vec3 path, Vec3 axis, Vec3 side, Vec3 up, double t,
+    private void breakers(ExcaliburGroundPath path, Vec3 axis, Vec3 side, Vec3 up, double t,
                           double length, double tail, double head) {
         double size = Math.min(1, length/12.);
         if (size < .06 || t>24) return;
@@ -303,15 +311,16 @@ final class ExcaliburRadiance {
                 double s = (i+.63*(variation(i+348)-.5))/(double)n;
                 if(s < tail || s > head) continue;
                 double dist=length*s;
-                double width=size*(.16+6.4*s+.84*fade(dist,0,9));
-                Vec3 base=start.add(path.scale(s)).add(outward.scale(width)).subtract(up.scale(size*.97));
+                double spread=ExcaliburGroundPath.expansion(dist);
+                double width=size*ExcaliburGroundPath.halfWidth(dist)*.91;
+                Vec3 base=path.core(s).add(outward.scale(width)).subtract(up.scale(size*.97));
                 double z=base.subtract(f.camera).dot(look);
                 double rise=fade(dist,.22,4.6)*fade((head-s)*length,0,2.2);
                 double alpha=fade(z,.55,3.7)*rise*fade((s-tail)*length,.0,2.5)*(1-fade(t,14,20));
-                double h=size*(1.32+1.78*s+.43*Math.sin(dist*1.56-t*.47))*rise;
-                Vec3 half=up.scale(h).add(outward.scale(.49*h));
+                double h=size*(1.32+spread*(2.55+.78*s)+(.38+.41*spread)*Math.sin(dist*1.56-t*.47))*rise;
+                Vec3 half=up.scale(h).add(outward.scale(.32*h));
                 Vec3 p=base.add(half.scale(.59));
-                Vec3 w=outward.scale((.78+1.36*s)*size).add(up.scale(.38*size));
+                Vec3 w=outward.scale((.78+1.58*spread+1.12*s)*size).add(up.scale(.38*size));
                 double u=dist*.117-t*.13;
                 if(prev!=null) {
                     strip(FIRE,prev,p,prevH.scale(1.85),half.scale(1.85),prevU,u,AMBER,.83*prevAlpha,.83*alpha);
@@ -324,10 +333,10 @@ final class ExcaliburRadiance {
                 int index = i+320*(k+1);
                 double seed=variation(index+88);
                 double lift=h*(1.14+seed*1.36+.35*Math.sin(.73*t+dist*1.34)+.16*Math.sin(1.13*t+index));
-                double tilt=.16+.47*variation(index+57);
+                double tilt=.085+.32*variation(index+57);
                 Vec3 lance=up.scale(lift).add(outward.scale(tilt*lift)).subtract(axis.scale((.09+.36*variation(index+319))*lift));
                 Vec3 tip=base.add(lance);
-                Vec3 across=f.side(base,lance).scale(size*(.36+.46*seed));
+                Vec3 across=f.side(base,lance).scale(size*(.45+.53*seed));
                 strip(LANCE,base,tip,across.scale(1.8),across.scale(.34),0,1,YELLOW,alpha,.89*alpha);
                 strip(STREAK,base,tip,across.scale(.83),across.scale(.17),0,1,WHITE,alpha,.52*alpha);
             }
@@ -339,8 +348,8 @@ final class ExcaliburRadiance {
                 double age=t-birth;
                 if(age<=0 || age>14)continue;
                 double seed=variation(j+13);
-                double h=age*(.29+.82*seed-.041*age);
-                Vec3 p=start.add(path.scale(s)).add(outward.scale(size*(.41+6.4*s+age*(.08+.31*variation(j+12)))))
+                double h=age*(.46+1.28*seed-.065*age);
+                Vec3 p=path.core(s).add(outward.scale(size*(.91*ExcaliburGroundPath.halfWidth(length*s)+age*(.08+.31*variation(j+12)))))
                         .add(up.scale(size*(h+.27)));
                 double op=fade(age,0,.85)*(1-fade(age,5,14))*fade(h,-.27,.53)*fade(p.distanceToSqr(f.camera),1,10);
                 double r=(.065+.16*variation(j+422))*size;
@@ -353,40 +362,84 @@ final class ExcaliburRadiance {
         }
     }
 
+    /** A traveling prow. Each broken arc is swept back from its crown to two
+     * ground contacts. Successive shells travel with the front, never at the target. */
+    private void bowShock(ExcaliburGroundPath path,Vec3 side,double t,double tail,double head){
+        double size=fade(path.length,1,13), light=fade(t,.25,3)*(1-fade(t,14.9,18.2))*size;
+        if(light<.002)return;
+        for(int k=0;k<3;k++){
+            double offset=.38+2.85*k;
+            double gain=light*fade((head-tail)*path.length-offset,.2,4.8)*(1-.18*k);
+            if(gain<.004)continue;
+            double r=ExcaliburGroundPath.HALF_WIDTH*(.87+.12*k)+.25*Math.cos(.81*t+k);
+            Vec3 prev=null,half=null;
+            double power=0,tex=0;
+            for(int i=0;i<=52;i++){
+                double u=i/52.,a=Math.PI*u,crest=Math.sin(a),wing=Math.cos(a);
+                double s=head-(offset+4.8*wing*wing+.41*Math.sin(a*5+t*.35))/path.length;
+                Vec3 dir=side.scale(wing).add(UP.scale(crest));
+                double open=.43+.57*ExcaliburGroundPath.expansion(s*path.length);
+                Vec3 p=path.core(Math.max(tail,s)).add(side.scale(wing*r*open))
+                        .add(0,-.84+crest*open*(ExcaliburGroundPath.CREST_HEIGHT-1.2+.78*k),0);
+                double alpha=gain*fade((s-tail)*path.length,0,1.6)*fade(p.distanceToSqr(f.camera),2,14);
+                Vec3 h=dir.scale((.62+.41*crest)*(1-.12*k)).subtract(path.forward.scale(.87+.78*crest));
+                if(prev!=null){
+                    double next=tex+p.distanceTo(prev)*.21;
+                    strip(CREST,prev,p,half.scale(2.3),h.scale(2.3),tex-t*.12,next-t*.12,AMBER,power*.70,alpha*.70);
+                    strip(SILK,prev,p,half,h,tex-t*.19,next-t*.19,YELLOW,power,alpha);
+                    strip(FINE,prev,p,half.scale(.48),h.scale(.48),0,1,WHITE,power,alpha);
+                    tex=next;
+                }
+                prev=p;half=h;power=alpha;
+            }
+        }
+        // Streaks shoot back in pairs as the leading edge splits against the floor.
+        for(int i=0;i<54;i++){
+            double v=variation(i+163),a=frac(.135*t+variation(i+600));
+            double s=head-(.4+9*a*v)/path.length;
+            if(s<=tail)continue;
+            Vec3 out=side.scale((i&1)==0?1:-1);
+            Vec3 p=path.core(s).add(out.scale(2.8+a*(5.6+v*5.3))).add(0,-.75+11.2*a*(1-a)*v,0);
+            Vec3 streak=out.scale(.31+.88*v).add(0,.47*(1-2*a),0).subtract(path.forward.scale(.61+.74*a));
+            double gain=light*Math.sin(a*Math.PI)*fade(p.distanceToSqr(f.camera),1,16);
+            sprite(STREAK,p,streak,f.side(p,streak).scale(.065+.044*v),i%5==0?WHITE:CREAM,gain);
+            if(i%4==0)star(p,.46+v*.51,.24+t*.07,YELLOW,gain*.73);
+        }
+    }
+
     private static double inverseSmooth(double s) {
         return .5-Math.sin(Math.asin(1-2*Math.min(1,Math.max(0,s)))/3);
     }
 
-    private void release(Vec3 start,Vec3 end,double age){
-        Vec3 path=end.subtract(start);
-        double length=path.length();
-        if(length<.15)return;
-        Vec3 axis=path.normalize(),side=axis.cross(Math.abs(axis.y)>.91?new Vec3(1,0,0):UP).normalize();
-        Vec3 high=side.cross(axis);
-        if(high.y<0)high=high.reverse();
+    private void release(ExcaliburGroundPath path,double age){
+        double length=path.length;
+        Vec3 axis=path.forward, side=axis.cross(UP), high=UP;
         double rush=fade(age,0,4),stop=1-fade(age,11,19),enter=bell(age,2.5,3.7);
         double reach=ExcaliburVisuals.beamReach(age),tail=ExcaliburVisuals.beamTail(age);
         double cap=Math.min(1,length/7.);
-        Vec3 foot=start.add(axis.scale(Math.min(1.7,length*.24)));
-        double close=fade(foot.distanceTo(f.camera),.72,4);
-        star(foot,cap*(2.5+3.5*rush),-.26,WHITE,enter*(.24+.57*close));
-        glow(foot,cap*5,cap*2.3,AMBER,enter*.54);
+        Vec3 foot=path.core(Math.min(1.7/length,.24));
+        double close=fade(foot.distanceTo(f.camera),1.8,4);
+        star(foot,cap*(2.5+3.5*rush),-.26,WHITE,enter*(.09+.72*close));
+        glow(foot,cap*5,cap*2.3,AMBER,enter*(.15+.39*close));
         // The slash splits into two broad, tapered wings before the leading pulse runs out.
         for(int k=-1;k<=1;k+=2){
             Vec3 last=null,half=null;
+            double op=0;
             for(int j=0;j<=28;j++){
                 double u=j/28.,s=Math.sin(u*Math.PI),offset=u*cap*(1.2+8*rush);
+                double light=enter*(.34+.66*close)*fade(u,0,.09)*(1-fade(u,.64,1));
                 Vec3 p=foot.add(side.scale(k*offset)).add(high.scale(k*.35*offset+.48*s-.21*u))
                         .add(axis.scale(Math.min(length*.32,rush*3*s)));
                 Vec3 h=high.scale(cap*(.17+.66*s)*(1-u));
                 if(last!=null){
-                    strip(SILK,last,p,half,h,(u-1./28)*1.3-age*.07,u*1.3-age*.07,YELLOW,enter*.76,enter*.76);
-                    strip(LINE,last,p,half.scale(.42),h.scale(.42),0,1,WHITE,enter,enter);
+                    strip(SILK,last,p,half,h,(u-1./28)*1.3-age*.07,u*1.3-age*.07,YELLOW,op*.76,light*.76);
+                    strip(LINE,last,p,half.scale(.42),h.scale(.42),0,1,WHITE,op,light);
                 }
-                last=p;half=h;
+                last=p;half=h;op=light;
             }
         }
-        breakers(start,path,axis,side,high,age,length,tail,reach);
+        breakers(path,axis,side,high,age,length,tail,reach);
+        bowShock(path,side,age,tail,reach);
         if(tail>=reach)return;
         for(int k=0;k<9;k++){
             Vec3 last=null,half=null;
@@ -396,11 +449,12 @@ final class ExcaliburRadiance {
                 double angle=k*TAU/9+s*(k%2==0?5.1:-4.2)+age*.031+Math.sin(7*s+k)*.32;
                 Vec3 d=radial(side,high,angle);
                 double envelope=Math.pow(Math.sin(Math.PI*u),.46);
-                double w=cap*(1.24+1.29*frac(k*.342)+.4*Math.sin(17*s+k))*envelope;
-                Vec3 p=start.add(path.scale(s)).add(d.scale(w));
+                double w=cap*(1.86+1.44*frac(k*.342)+.4*Math.sin(17*s+k))*envelope*fade(s*length,.1,5.6);
+                double spread=ExcaliburGroundPath.expansion(s*length);
+                Vec3 p=path.core(s).add(d.scale(w*(1+1.12*spread))).add(0,2.58*spread*envelope,0);
                 double dist=f.camera.distanceTo(p);
-                double a=envelope*stop*fade(dist,.85,3.6);
-                Vec3 h=f.side(p,axis).scale(cap*(.38+.36*frac(.547*k))*envelope);
+                double a=envelope*stop*fade(dist,1.32,4.7)*(.26+.74*fade(s*length,1,7));
+                Vec3 h=f.side(p,axis).scale(cap*(.38+.36*frac(.547*k))*envelope*(1+.48*spread));
                 if(j>0){
                     strip(SILK,last,p,half,h,s0,s*length*.112-age*.116,k%3==0?CREAM:AMBER,op*.72,a*.72);
                     strip(FINE,last,p,half.scale(.65),h.scale(.65),0,1,WHITE,op*.91,a*.91);
@@ -408,21 +462,105 @@ final class ExcaliburRadiance {
                 last=p;half=h;op=a;s0=s*length*.112-age*.116;
             }
         }
-        Vec3 front=start.add(path.scale(reach));
+        double spread=ExcaliburGroundPath.expansion(reach*length);
+        Vec3 front=path.core(reach).add(0,2.6*spread,0);
         double flash=fade(age,1,7)*(1-fade(age,15,19));
-        star(front,cap*(3.7+age*.22),.28,WHITE,flash);
-        glow(front,cap*8,cap*6,YELLOW,flash*.54);
+        star(front,cap*(3.7+age*.22+3.8*spread),.28,WHITE,flash);
+        glow(front,cap*(8+6*spread),cap*(6+5*spread),YELLOW,flash*.48);
         for(int i=0;i<43;i++){
             double u=frac(i*.614+age*.041),s=tail+(reach-tail)*u;
             Vec3 d=radial(side,high,i*2.396+.13*age);
-            Vec3 p=start.add(path.scale(s)).add(d.scale((1.7+2.81*frac(i*.765))*cap));
+            double open=ExcaliburGroundPath.expansion(s*length);
+            Vec3 p=path.core(s).add(d.scale((1.7+2.81*frac(i*.765))*cap*(1+open))).add(0,2.6*open,0);
             double a=stop*Math.sin(Math.PI*u)*fade(p.distanceToSqr(f.camera),3,11);
             sprite(STREAK,p,axis.scale(Math.min(.38+1.62*frac(.41*i),s*length)),f.side(p,axis).scale(.091),CREAM,a);
         }
     }
+    /** Run a pulse up the rendered blade during the overhead movement. Curves,
+     * flecks and the final point share its actual transformed guard and tip. */
+    private void strokeLight(Vec3 root, Vec3 tip, double t, boolean hand) {
+        double power=fade(t,193,217)*(1-fade(t,232,237.5));
+        double size=root.distanceTo(tip);
+        if(size<.0005 || power<.003)return;
+        Vec3 axis=tip.subtract(root).scale(1/size);
+        Vec3 side=f.side(root,axis), across=side.cross(axis);
+        double swing=fade(t,218,232);
+        double bloom=power*(.31+.69*fade(t,215,225));
+        double flow=fade(t,215,232);
+        for(int k=-1;k<=1;k++) {
+            Vec3 prev=null,half=null;
+            double alpha=0,u0=0;
+            for(int i=0;i<=27;i++){
+                double v=i/27., edge=fade(v,0,.115)*(1-fade(v,.89,1));
+                double phase=7.3*v-.32*t+k*.7;
+                double run=bell(v,flow,.165);
+                double off=k*(.046+.032*Math.sin(phase)+.014*Math.cos(phase*2.2));
+                double taper=1-fade(v,.66,1);
+                Vec3 point=root.lerp(tip,v).add(side.scale(off*size*taper))
+                        .add(across.scale(k*size*.027*Math.cos(phase)*taper));
+                Vec3 h=side.scale(size*(k==0?.018:.010)*(.52+.54*edge+.61*run));
+                double a=edge*power*(k==0?.97:.50+.22*Math.sin(phase))*(.79+.55*run);
+                double u=v*1.7-.093*t;
+                if(prev!=null){
+                    strip(VEIL,prev,point,half.scale(5.8),h.scale(5.8),u0,u,AMBER,.72*alpha,.72*a);
+                    strip(LINE,prev,point,half.scale(1.4),h.scale(1.4),0,1,k==0?WHITE:YELLOW,alpha,a);
+                    strip(FINE,prev,point,half,h,0,1,WHITE,alpha,a);
+                }
+                prev=point;half=h;alpha=a;u0=u;
+            }
+        }
+        // One moving knot, then a sharply timed crest on the last blade sample.
+        Vec3 knot=root.lerp(tip,.035+.955*flow);
+        glow(knot,.26*size,.34*size,YELLOW,.59*bloom);
+        star(knot,.27*size,-.25-.41*swing,WHITE,.73*bloom);
+        double contact=bell(t,231.5,1.57);
+        star(tip,size*.50,.23,WHITE,.93*contact);
+        for(int i=0;i<(hand?21:37);i++) {
+            double phase=frac(.079*t+variation(i+322));
+            double start=variation(i+141), arc=(.058+.17*phase)*(1-.53*swing);
+            double v=frac(.054*t+variation(i+112));
+            Vec3 edge=radial(side,across,2.39996*i+.19*t);
+            Vec3 point=root.lerp(tip,v).add(edge.scale(size*arc*(.52+start)));
+            double a=power*Math.sin(Math.PI*v)*Math.sin(Math.PI*phase);
+            sprite(STREAK,point,axis.scale(size*(.022+.079*start)),side.scale(.009*size),CREAM,a);
+            if(i%4==1)star(point,size*(.042+.048*start),.31+i,WHITE,.89*a);
+        }
+        if(hand && t>=217)handTrail(root,tip,t,power);
+    }
+
+    /** Sample the actual first-person sockets. A short pair of trailing ribbons
+     * remains readable when a vertical cut projects to a very narrow line. */
+    private void handTrail(Vec3 root,Vec3 tip,double t,double power) {
+        var q=handCuts;
+        if(!q.isEmpty() && (t<q.peekLast().tick || t-q.peekLast().tick>2.4
+                || q.peekLast().base.distanceToSqr(root)>1.25))q.clear();
+        while(!q.isEmpty() && t-q.peekFirst().tick>4.4)q.removeFirst();
+        if(q.isEmpty() || t-q.peekLast().tick>=.26)q.addLast(new Key(t,root,tip));
+        if(q.size()<3)return;
+        for(int k=-1;k<=1;k+=2) {
+            Vec3 previous=null,half=null;
+            double last=0,tex=0;
+            for(var frame:q){
+                double a=(t-frame.tick)/4.4;
+                double length=frame.base.distanceTo(frame.tip);
+                double wave=Math.sin(Math.PI*a);
+                double op=power*fade(frame.tick,218,225)*wave*(1-a);
+                double bend=(.038+.082*wave)*k*length*(1-fade(t,230,236));
+                Vec3 p=frame.base.lerp(frame.tip,.57+.19*a).add(f.right.scale(bend));
+                Vec3 h=frame.tip.subtract(frame.base).scale(.39*wave).add(f.right.scale(.041*k*length*wave));
+                if(previous!=null){
+                    strip(SILK,previous,p,half,h,tex,a*1.5,AMBER,last*.62,op*.62);
+                    strip(FINE,previous,p,half.scale(.60),h.scale(.60),0,1,CREAM,last*.81,op*.81);
+                }
+                previous=p;half=h;last=op;tex=a*1.5;
+            }
+        }
+    }
+
     private void bladeLight(Vec3 root,Vec3 tip,double t,boolean hand){
-        if(t>96 && t<186)ascent(root,tip,t,hand);
-        double charged=fade(t,146,157)*(1-fade(t,220,232));
+        if(t>96 && t<=236)ascent(root,tip,t,hand);
+        double charged=fade(t,146,157)*(1-fade(t,231,237));
+        if(t>193 && t<238)strokeLight(root,tip,t,hand);
         if(charged<.005)return;
         double length=tip.distanceTo(root);
         Vec3 axis=tip.subtract(root).normalize(),side=f.side(root,axis);
@@ -444,7 +582,7 @@ final class ExcaliburRadiance {
             }
         }
         if(hand){
-            double strength=bell(t,221,6)*.76;
+            double strength=bell(t,221,5)*.52;
             Vec3 p=root.lerp(tip,.18);
             Vec3 a=radial(f.right,f.up,-.32),b=radial(f.right,f.up,Math.PI*.5-.32);
             sprite(STREAK,p,a.scale(length*.67),b.scale(length*.03),WHITE,strength);
@@ -453,26 +591,26 @@ final class ExcaliburRadiance {
 
     // The hand uses its own projection. Both passes share the same optical profile and clock.
     private void ascent(Vec3 guard,Vec3 tip,double t,boolean hand){
-        double open=fade(t,102.25,107.4),returning=fade(t,145,159);
-        double power=fade(t,99,104.4)*(1-fade(t,151,160));
+        double open=fade(t,102.25,107.4),turn=fade(t,153,182);
+        double power=fade(t,99,104.4)*(1-fade(t,232,236));
         double pulse=bell(t,103.85,3.02),second=bell(t,150.7,4.8);
         double size=guard.distanceTo(tip);
         if(size<.001)return;
         Vec3 blade=tip.subtract(guard).normalize();
-        Vec3 axis=hand?blade:UP;
+        Vec3 axis=hand?blade:UP.lerp(blade,turn).normalize();
         Vec3 across=f.side(guard,axis);
         Vec3 depth=axis.cross(across);
         Vec3 origin=guard.lerp(tip,hand?.048:.73);
         fountain(origin,axis,across,t,size,hand);
         if(power<.003 && pulse<.003)return;
         double scale=hand?size:.97;
-        double reach=scale*(hand?2.25:54)*open*(1-.963*returning);
-        double spread=scale*(hand?.174:1.63)*(.24+.76*open)*(1-.86*returning);
+        double reach=scale*(hand?2.45:54)*open;
+        double spread=scale*(hand?.15:1.63)*(.24+.76*open)*(1+.16*fade(t,215,231));
         double angle=.24+.077*Math.sin(t*.056);
         Vec3 h=radial(f.right,f.up,angle),v=radial(f.right,f.up,angle+Math.PI/2);
         double radius=hand?.94*size:Math.min(8.8,guard.distanceTo(f.camera)*1.27);
         Vec3 socket=guard.lerp(tip,hand?.088:.60);
-        double light=pulse+.47*second;
+        double light=pulse+.47*second+.52*bell(t,230,2.8);
         sprite(FLARE,socket,h.scale(radius),v.scale(radius*.55),WHITE,light*(hand?.67:.82));
         sprite(STREAK,socket,h.scale(radius*1.33),v.scale(radius*.052),CREAM,.91*light);
         if(!hand)glow(socket,.47*radius,.32*radius,YELLOW,.34*light);
@@ -489,7 +627,7 @@ final class ExcaliburRadiance {
             double w=spread*(.19+grow*.97)*taper*(1+.052*Math.sin(.67*m-.45*t));
             Vec3 p=origin.add(axis.scale(z));
             Vec3 half=across.scale(w);
-            double a=power*(1-fade(s,.57,1))*(hand?.8:1);
+            double a=power*fade(s,0,.036)*(1-fade(s,.57,1))*(hand?.8:1);
             double u=s*(hand?2.1:4.4)-t*.061;
             if(prior!=null){
                 strip(LINE,prior,p,width.scale(3.43),half.scale(3.43),tex,u,AMBER,op*.38,a*.38);
@@ -617,8 +755,6 @@ final class ExcaliburRadiance {
         }
     }
 
-    /** Split the rising light into staggered gold curtains, with a clean luminous central edge.
-     * The central flash falls away first. Individual outer blades dissolve at different heights. */
     /** Project a broad, streaked shaft onto the impact axis. The silhouette and
      * orbit are purely visual. Terrain still uses the original server bounds. */
     private void solarPillar(Vec3 foot, Vec3 axis, Vec3 a, Vec3 b, double t, double energy) {
@@ -630,14 +766,14 @@ final class ExcaliburRadiance {
         double height = (5.+75.*open)*(1-.4*dim);
         Vec3 transverse = f.side(foot,axis);
         Vec3 prev = foot, old = transverse.scale(radius*1.18);
-        double previousAlpha = strength;
+        double previousAlpha = 0;
         // The tight amber edge shades into a broad, hotter column at the back.
         for(int j=1;j<=28;j++) {
             double u = j/28.;
             double width = radius*(.87 + .32*Math.exp(-u*12.)+.045*Math.sin(14*u-.22*t));
             Vec3 p = foot.add(axis.scale(u*height));
             Vec3 h = transverse.scale(width);
-            double alpha = strength*(1-fade(u,.55,1));
+            double alpha = strength*fade(u,0,.048)*(1-fade(u,.55,1));
             double v = u*2.23-.058*t;
             strip(LINE,prev,p,old.scale(2.33),h.scale(2.33),0,1,AMBER,.46*previousAlpha,.46*alpha);
             strip(VEIL,prev,p,old.scale(1.68),h.scale(1.68),v-2.23/28,v,YELLOW,.91*previousAlpha,.91*alpha);
@@ -656,8 +792,12 @@ final class ExcaliburRadiance {
             Vec3 half=f.side(start,axis).scale(radius*(.17+.23*variation(k+256)));
             double uv=-t*(.024+.039*seed);
             double alpha=strength*(.63+.23*Math.cos(angle+t*.13));
-            strip(VEIL,start,end,half,half.scale(.72),uv,uv+2.1,k%4==0?CREAM:AMBER,alpha,0);
-            strip(FINE,start,end,half.scale(.53),half.scale(.29),uv,uv+2.1,YELLOW,alpha,0);
+            Vec3 join=start.lerp(end,.055);
+            int color=k%4==0?CREAM:AMBER;
+            strip(VEIL,start,join,half.scale(.64),half,uv,uv+.1155,color,0,alpha);
+            strip(FINE,start,join,half.scale(.27),half.scale(.53),uv,uv+.1155,YELLOW,0,alpha);
+            strip(VEIL,join,end,half,half.scale(.54),uv+.1155,uv+2.1,color,alpha,0);
+            strip(FINE,join,end,half.scale(.53),half.scale(.18),uv+.1155,uv+2.1,YELLOW,alpha,0);
         }
         double u=fade(t,2.5,36);
         double life=strength*fade(u,0,.065)*(1-fade(u,.53,1));

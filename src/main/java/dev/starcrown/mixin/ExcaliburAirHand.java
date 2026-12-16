@@ -4,7 +4,6 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import dev.starcrown.ExcaliburAirRefraction;
 import dev.starcrown.ExcaliburWindBlade;
 import dev.starcrown.ExcaliburChargePose;
-import dev.starcrown.ExcaliburChantHands;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.world.InteractionHand;
 import dev.starcrown.ExcaliburItem;
@@ -42,7 +41,6 @@ public abstract class ExcaliburAirHand {
                                     PoseStack pose, MultiBufferSource buffers, int light, CallbackInfo info) {
         ExcaliburWindBlade.draw(bearer,stack,context,left,pose,buffers);
         if (context.firstPerson() && bearer instanceof LocalPlayer player && stack.getItem() instanceof ExcaliburItem) {
-            ExcaliburChantHands.ordinaryGrip(pose, buffers, light, player, stack, context, left);
             ExcaliburChargePose.afterFirstPersonSword(pose, buffers, player, stack, context, left);
         }
     }

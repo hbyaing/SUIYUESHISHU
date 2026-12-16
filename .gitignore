@@ -8,3 +8,5 @@ run-server*/
 *.log
 local.properties
 /work/
+/libs/photon-forge-*.jar
+/libs/ldlib-forge-*.jar

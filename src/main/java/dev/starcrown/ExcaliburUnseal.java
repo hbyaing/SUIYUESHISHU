@@ -6,22 +6,58 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
 /** Clips the original baked quads at the same moving plane as the wind. No duplicate sword or
  * depth-writing transparent faces. Works with an opaque shader-pack material too. */
 final class ExcaliburUnseal implements VertexConsumer {
     static final float END = 43;
-    static float front(double age) {
-        // The guard's high point is at .0442 along the blade. Keep the whole guard intact.
-        float x=(float)ExcaliburWindMesh.sat((age-9.5)/21.5);
-        return .046f+.958f*x*x*(3-2*x);
+    private static final float CLOSED=9.5F, OPEN=31F;
+    static boolean hiddenModel(net.minecraft.world.entity.LivingEntity owner,ItemStack stack) {
+        return ExcaliburItem.isConcealed(stack) && closing(owner,stack)<=CLOSED;
     }
-    record Plane(float x,float y,float z,float d) {
+    /** Reverse the opening sweep on the same hand. The authoritative item is already
+     * concealed, so this affects only the held model and never grants extra attack time. */
+    static float closing(net.minecraft.world.entity.LivingEntity owner, ItemStack stack) {
+        if (!(owner instanceof Player player) || !player.isAlive() || !ExcaliburItem.isConcealed(stack)) return -1F;
+        int hand = player.getMainHandItem() == stack ? 1 : player.getOffhandItem() == stack ? 2 : 0;
+        if (hand == 0) return -1F;
+        // Resting changes the pose only. A real VEIL packet is the sole reason
+        // to render any of the blade once the item has become concealed.
+        float age = -1F;
+        for (var effect : ExcaliburVisuals.activeEffects()) {
+            var cue = effect.cue();
+            if (cue.kind() != ExcaliburEffects.Kind.VEIL || cue.owner() != player.getId()
+                    || (cue.strength() & hand) == 0 || !effect.sameGrip(player, hand)) continue;
+            float elapsed=effect.age(player.level().getGameTime())+Minecraft.getInstance().getFrameTime();
+            if (elapsed>=0 && elapsed<cue.kind().ticks) {
+                // Let the seam travel all the way to the socket, then hand the
+                // last four ticks to the air alone, without a stationary stump.
+                float travel=cue.kind().ticks-4F;
+                age=elapsed<travel ? OPEN-(OPEN-CLOSED)*elapsed/travel : CLOSED*(cue.kind().ticks-elapsed)/4F;
+            }
+        }
+        return age;
+    }
+    static float front(double age) {
+        float x=(float)ExcaliburWindMesh.sat((age-CLOSED)/(OPEN-CLOSED));
+        return x*x*(3-2*x);
+    }
+    record Plane(float x,float y,float z,float d,Matrix4f local) {
         float at(float a,float b,float c){return x*a+y*b+z*c-d;}
+        // The upturned guard overlaps the first 4.42% of the blade. The two
+        // blade groups fit inside |x|=.04657, |z|=.01196 in the centred OBJ.
+        // Test whole faces so that a curved guard cannot acquire a cut edge.
+        boolean guard(V v) {
+            float a=local.m00()*v.x+local.m10()*v.y+local.m20()*v.z+local.m30();
+            float b=local.m02()*v.x+local.m12()*v.y+local.m22()*v.z+local.m32();
+            return Math.abs(a)>.050F || Math.abs(b)>.013F;
+        }
     }
     static Plane plane(PoseStack pose,Player player,ItemStack stack,ItemDisplayContext context,boolean left,float age){
-        if(!ExcaliburItem.unsealing(stack) || front(age)>=1)return null;
+        float position=front(age);
+        if(position>=1)return null;
         var model=Minecraft.getInstance().getItemRenderer().getModel(stack,player.level(),player,player.getId()+context.ordinal());
         pose.pushPose();
         try {
@@ -31,8 +67,8 @@ final class ExcaliburUnseal implements VertexConsumer {
             Vector3f b=transform.transformPosition(0,1.210300f,0,new Vector3f());
             Vector3f n=new Vector3f(b).sub(a);
             if(n.lengthSquared()<1e-10f)return null;
-            float limit=n.dot(a.lerp(b,front(age)));
-            return new Plane(n.x,n.y,n.z,limit);
+            float limit=n.dot(a.lerp(b,position));
+            return new Plane(n.x,n.y,n.z,limit,position<.045F ? new Matrix4f(transform).invert() : null);
         }finally{pose.popPose();}
     }
     private static final class V {
@@ -73,6 +109,12 @@ final class ExcaliburUnseal implements VertexConsumer {
     @Override public void endVertex() {
         if(++n<4)return;
         n=0;
+        if ((src[0].h<=0 && src[1].h<=0 && src[2].h<=0 && src[3].h<=0) ||
+                (plane.local!=null && (plane.guard(src[0]) || plane.guard(src[1]) || plane.guard(src[2]) || plane.guard(src[3])))) {
+            for (V vertex:src) vertex.write(out);
+            return;
+        }
+        if (src[0].h>0 && src[1].h>0 && src[2].h>0 && src[3].h>0) return;
         int count=0;
         for(int i=0;i<4;i++){
             V a=src[(i+3)&3],b=src[i];

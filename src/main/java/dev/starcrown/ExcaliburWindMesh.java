@@ -11,6 +11,8 @@ import net.minecraftforge.client.event.RenderLevelStageEvent;
 final class ExcaliburWindMesh {
     static final double TAU = Math.PI * 2.0;
     static final int THREAD=0, BRUSH=1, SAIL=2, WISP=3, PUFF=4, DASH=5, HAZE=6, FLAKE=7;
+    // Rows above the atlas select procedural materials in the wind pass only.
+    static final int CREST=8, AURA=9, CHIP=10, FLUX=11;
     static final int WHITE=0xf9ffff, FOAM=0xd6f7ff, ICE=0x97e4f4, CYAN=0x5ac3d9,
             DEEP=0x367e9c, HONEY=0xffda8c;
     private static final ResourceLocation ATLAS = new ResourceLocation(StarcrownDoll.ID, "textures/effect/excalibur_wind.png");
@@ -60,7 +62,16 @@ final class ExcaliburWindMesh {
         }
         void edge(Vec3 left, Vec3 right, double s, double density) {
             float at=u(tile,s);
-            int next=opacity(density);
+            // Collapse the rails before the last sample. The shader then softens
+            // the remaining coverage even when the strip crosses the near plane.
+            double edge = ease(Math.min(s, 1-s) * 7.);
+            if (edge < 1) {
+                Vec3 center = left.lerp(right,.5);
+                double radius = .16 + .84 * Math.sqrt(edge);
+                left = center.lerp(left,radius);
+                right = center.lerp(right,radius);
+            }
+            int next=opacity(density*(.1+.9*edge));
             if (a!=null && (alpha!=0 || next!=0)) {
                 f.vertex(a,lastU,v(tile,0),color,alpha);
                 f.vertex(left,at,v(tile,0),color,next);

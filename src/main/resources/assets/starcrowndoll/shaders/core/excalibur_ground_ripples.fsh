@@ -9,6 +9,7 @@ in float vertexDistance;
 in vec4 vertexColor;
 in vec2 texCoord0;
 in vec3 waterEye;
+flat in int footfall;
 out vec4 fragColor;
 
 const float TAU = 6.28318531;
@@ -28,8 +29,43 @@ vec2 dropSlope(vec2 p, float age, float a, float offset, float radius) {
     return slope * q/r;
 }
 
+// A brief compression followed by two capillary crests. No opaque disc under the foot.
+vec4 lakeStep(vec2 p) {
+    float t = dot(vertexColor.rg, vec2(65280.,255.)) / 65535.;
+    float power = vertexColor.a;
+    float turn = TAU * vertexColor.b;
+    float d = max(length(p),.001);
+    float phi = atan(p.y,p.x) - turn;
+    float front = .075 + (.47 + .61*power) * t * (1.38 - .38*t);
+    float noise = sin(5.*phi+1.7*t)+.44*cos(9.*phi-4.*t)+.32*sin(15.*phi+3.*t);
+    float r = d + front*(.021*noise + .037*cos(3.*phi-.63*t));
+    float aa = clamp(fwidth(d), .003, .085);
+    float w = .009 + .015*power + .55*aa;
+    float a = r-front;
+    float wave = exp(-sq(a/w));
+    float echo = exp(-sq((a+.12+.115*t)/(.67*w))) * smoothstep(.06,.33,t);
+    float foam = .58 + .27*sin(3.*phi+2.*noise+1.) + .15*cos(8.*phi-3.*t);
+    float glints = pow(max(0.,cos(13.*phi+.76*noise+3.*t)), 10.);
+    float fade = smoothstep(0.,.062,t) * (1.-smoothstep(.13,.94,t)) * power;
+    float back = .5 + .5*cos(phi + 1.5708);
+    float broken = smoothstep(.16, .64, foam + .11*sin(phi*17.+t));
+    float wake = mix(1., .36 + .64*back, smoothstep(.39,.86,power)*(1.-smoothstep(.92,1.,power)));
+    float crest = (wave*(.18+.77*broken) + echo*(.05+.51*foam*foam))*wake;
+    float specks = glints * exp(-sq((a-.074-.047*noise)/(.013+aa))) * smoothstep(.44,.92,power);
+    float halo = exp(-sq(a/(.087+.041*power))) + .72*exp(-sq((a+.17)/.09));
+    vec3 light = vec3(.17,.78,.78)*(.17*halo + .27*crest)
+               + vec3(.86,1.,.98)*(.92*crest + .91*specks)
+               + vec3(.84,.99,1.)*exp(-sq(d/.24))*(1.-smoothstep(.0,.38,t))*.43;
+    return vec4(light, min(.88,.12*halo+.54*crest+.46*specks))*fade*ColorModulator
+            *linear_fog_fade(vertexDistance,FogStart,FogEnd);
+}
+
 void main() {
     vec2 p = texCoord0;
+    if (footfall == 1) {
+        fragColor = lakeStep(p);
+        return;
+    }
     float r = max(length(p), .001);
     float aa = max(fwidth(r), .008);
     if (r < .19 || r > 6.8) discard;

@@ -3,7 +3,7 @@ package dev.starcrown;
 import net.minecraft.world.phys.Vec3;
 import static dev.starcrown.ExcaliburWindMesh.*;
 
-/** Geometry for the forward cut, the short mana step and the contact flash of a perfect guard. */
+/** Geometry for the empowered cut, the short mana step and the contact flash of a perfect guard. */
 final class ExcaliburActionFx {
     static void draw(ExcaliburWindMesh m,ExcaliburEffects.Effect e,double t) {
         Vec3 direction=e.end().subtract(e.start()).normalize();
@@ -20,33 +20,119 @@ final class ExcaliburActionFx {
                 }
                 m.cloud(DASH,e.end(),1.7,.10,0,HONEY,1-ease(t*2));
             }
-            case AIR_CUT,GOLD_CUT -> {
-                boolean gold=e.kind()==ExcaliburEffects.Kind.GOLD_CUT;
-                boolean burst=e.strength()>1;
-                Vec3 u=perpendicular(direction),v=direction.cross(u);
-                double length=e.start().distanceTo(e.end());
-                double r=(gold?1.59:1.08)*(burst?1.36:1)*(.58+.6*ease(t*1.9));
-                double reach=length*(1-(1-t)*(1-t));
-                double gain=(1-ease((t-.33)/.67))*ease(t*9);
-                for(int arc=0;arc<(burst?3:2);arc++){
-                    double angle=arc==0?-.52:arc==1?-.64:1;
-                    Vec3 along=radial(u,v,angle);
-                    Vec3 across=radial(u,v,angle+Math.PI*.5);
-                    var rim=m.strip(BRUSH,arc==0?WHITE:gold?HONEY:FOAM);
-                    var sheet=m.strip(SAIL,gold?0xffb745:ICE);
-                    for(int j=0;j<=30;j++){
-                        double q=j/30.,x=2*q-1,w=wave(q);
-                        double z=Math.max(.08*length,reach-.16*arc-.74*x*x*r);
-                        Vec3 p=e.start().add(direction.scale(z)).add(along.scale(x*r))
-                                .add(across.scale(.24*(1-x*x))).add(0,-.31,0);
-                        Vec3 h=across.scale(.105*w*(burst?1.54:1));
-                        double a=gain*Math.sqrt(w)*(arc==1?.55:.96);
-                        rim.push(p,h,q,a);
-                        sheet.edge(p.add(h),p.subtract(h).subtract(direction.scale(Math.min(z*.65,.9*w))),q,a*.84);
-                    }
-                }
-            }
             default -> {}
+        }
+    }
+
+    /** A curved, tapered lens in the plane of flight. Each cross section has
+     * a leading edge, two bevels, and a trailing ridge. No camera-facing
+     * geometry is used for the blade. The side art remains a Photon emitter. */
+    static void manaWake(ExcaliburWindMesh m,ExcaliburMana.Path path,double t) {
+        if(path.length()<=.42)return;
+        Vec3 c=path.center(t), axis=path.axis(), dir=path.direction(), side=path.lateral();
+        double opening=path.opening(t), h=path.height()*opening, w=path.width()*opening;
+        int tint=path.gold()?0xffbf38:0x37caff;
+        int halo=path.gold()?0xff8216:0x1975ff;
+        int core=path.gold()?0xfff6ce:0xe1fcff;
+        double life=ease(t*13)*(1-ease((t-.69)/.31));
+        double grow=ease(t*4.8),fall=ease((t-.66)/.34);
+        double span=h*(.61+.265*grow-.30*fall);
+        double front=w*(.33+.397*grow-.07*fall);
+        double thick=Math.min(.148,w*.115)*(.62+.38*grow)*(1-.58*fall);
+        // A brief afterglow links the small rising edge to the last illuminated
+        // part of the sweep, then dissolves completely as the arc opens.
+        if(t<.21 && path.length()>2.8) {
+            double k=t/.21;
+            Vec3 from=path.center(0),to=c.add(dir.scale(front*.58));
+            var ember=m.strip(BRUSH,tint);
+            var flash=m.strip(THREAD,core);
+            for(int j=0;j<=12;j++) {
+                double u=j/12.;
+                Vec3 p=from.lerp(to,u).add(axis.scale(-.22*wave(u)*k));
+                Vec3 half=axis.scale((.045+.124*u)*wave(k));
+                ember.push(p,half.scale(1.9),u,.87*wave(k));
+                flash.push(p,half.scale(.54),u,wave(k));
+            }
+        }
+        Vec3 feet=path.foot(t);
+        double depthY=h*Math.abs(axis.y)+front*Math.abs(dir.y)+thick*Math.abs(side.y);
+        if(feet!=null && c.y-feet.y<depthY+.53) {
+            double brightness=life*ease((depthY+.53-(c.y-feet.y))/.62);
+            Vec3 across=path.right(), along=new Vec3(across.z,0,-across.x);
+            double breadth=Math.abs(across.dot(axis))*span;
+            m.patch(HAZE,feet,along.scale(1.74),across.scale(.68+breadth*.65),halo,.56*brightness);
+            m.patch(HAZE,feet,along.scale(1.24),across.scale(.14+breadth*.44),tint,.49*brightness);
+        }
+        // Let the painted flank show through when looking across the path.
+        double oblique=Math.abs(m.eye.subtract(c).normalize().dot(side));
+        double axial=1-ease((oblique-.08)/.44);
+        // Complete each translucent surface before starting the next one.
+        // Alternating them per segment bands the spine in axial views, where
+        // two portions of the bow project onto the same pixels.
+        final int steps=36;
+        Vec3[] tip=new Vec3[steps+1], mid=new Vec3[steps+1], back=new Vec3[steps+1];
+        double[] radius=new double[steps+1], intensity=new double[steps+1];
+        for(int i=0;i<=steps;i++) {
+            double v=2.*i/steps-1, taper=Math.sqrt(Math.max(0,1-v*v));
+            double bend=front-w*(.81+.37*grow-.42*fall)*(1-Math.sqrt(Math.max(0,1-.984*v*v)));
+            double depth=w*(.24+.45*grow)*(1-.72*fall)*taper*taper;
+            tip[i]=c.add(dir.scale(bend)).add(axis.scale(span*v));
+            mid[i]=tip[i].subtract(dir.scale(depth*.5));
+            back[i]=tip[i].subtract(dir.scale(depth));
+            radius[i]=thick*taper*(.26+.74*taper)*(.94+.06*Math.cos(24.*i/steps-21*t));
+            intensity[i]=life*Math.sqrt(taper)*(.19+.81*axial);
+        }
+        var glow=m.strip(BRUSH,halo);
+        for(int i=0;i<=steps;i++)glow.push(mid[i],side.scale(3.9*radius[i]),i/(double)steps,.57*intensity[i]);
+        for(int sign=-1;sign<=1;sign+=2) {
+            var wake=m.strip(THREAD,tint);
+            for(int i=0;i<=steps;i++) {
+                double s=i/(double)steps;
+                Vec3 p=back[i].lerp(tip[i],-.44);
+                double r=radius[i]*sign;
+                double curl=1.22+.48*Math.sin(7*s-10*t+2*sign);
+                wake.push(p.add(side.scale(r*curl)),side.scale(.54*r),s,
+                        intensity[i]*(.18+.44*wave(frac(s*1.55+sign*t*.73))));
+            }
+            // The two planes on each side meet above and below the core.
+            var bevel=m.strip(SAIL,tint);
+            for(int i=0;i<=steps;i++)bevel.edge(tip[i],mid[i].add(side.scale(sign*radius[i])),
+                    i/(double)steps,intensity[i]*.78);
+            var inner=m.strip(BRUSH,halo);
+            for(int i=0;i<=steps;i++)inner.edge(mid[i].add(side.scale(sign*radius[i])),back[i],
+                    i/(double)steps,intensity[i]*.80);
+        }
+        var shell=m.strip(BRUSH,tint);
+        for(int i=0;i<=steps;i++)shell.push(mid[i],side.scale(1.76*radius[i]),i/(double)steps,intensity[i]*.96);
+        var edge=m.strip(THREAD,core);
+        for(int i=0;i<=steps;i++)edge.push(tip[i],side.scale(1.14*radius[i]),i/(double)steps,intensity[i]);
+        var vein=m.strip(BRUSH,WHITE);
+        for(int i=0;i<=steps;i++) {
+            double s=i/(double)steps;
+            vein.push(back[i],side.scale(.57*radius[i]),s,(.83+.17*Math.sin(15*s-19*t))*intensity[i]);
+        }
+        for(int i=0;i<34;i++) {
+            double age=(t-.49*seed(i+11))/.55;
+            if(age<=0 || age>=1)continue;
+            double v=2*seed(i+155)-1;
+            Vec3 p=c.add(dir.scale(w*(.4-.69*v*v))).add(axis.scale(v*span))
+                    .subtract(dir.scale(Math.min(path.length()*.52,age*(.6+seed(i)*1.75))))
+                    .add(side.scale((seed(i+65)-.5)*age*1.06));
+            double gain=wave(age)*life;
+            m.fleck(p,dir.scale(.08+.23*seed(i+23)).add(axis.scale(.11*v)),.054,
+                    i%4==0?WHITE:tint,gain);
+            if (i%3==0) m.cloud(FLAKE,p,.059,.059,i,WHITE,gain);
+        }
+        // A short spray detaches at the end of the clipped path.
+        double burst=(t-.74)/.26;
+        if(burst>0) {
+            Vec3 impact=c.add(dir.scale(front));
+            for(int i=0;i<18;i++) {
+                Vec3 ray=side.scale(Math.cos(i*2.4)).add(axis.scale(Math.sin(i*2.4)))
+                        .subtract(dir.scale(.25+.61*seed(i+74)));
+                m.fleck(impact.add(ray.scale((.3+seed(i+19)*.53)*burst)),ray.scale(.16),.045,
+                        i%3==0?WHITE:tint,.81*wave(burst));
+            }
         }
     }
 

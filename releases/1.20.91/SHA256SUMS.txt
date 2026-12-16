@@ -1,0 +1,2 @@
+70725d63d8a95a15580325daa456acb71cf6664b3db683fd380f223761f8dc8c  YiShenDaiGuan-1.20.1-1.20.91.jar
+41e69c73d18c3ceffadfd4c0c3922b5c639060dcc55c8ba223343076dc7b8eb2  StarcrownPoseStudio-1.20.1-1.0.0.jar

@@ -14,6 +14,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(LivingEntityRenderer.class)
 public abstract class ExcaliburPlayerGrip {
+    @Inject(method = {
+            "render(Lnet/minecraft/world/entity/LivingEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
+            "m_7392_(Lnet/minecraft/world/entity/LivingEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V"
+    }, at = @At("HEAD"), remap = false, require = 1)
+    private void starcrown$begin(LivingEntity entity,float yaw,float partial,PoseStack pose,MultiBufferSource buffers,
+                                 int light,CallbackInfo ci) {
+        if (entity instanceof AbstractClientPlayer) dev.starcrown.WeaponRig.begin();
+    }
+
     // Run after vanilla's walking and attack animations on the full player mesh.
     @Inject(method = {
             "render(Lnet/minecraft/world/entity/LivingEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
@@ -28,6 +37,16 @@ public abstract class ExcaliburPlayerGrip {
                 ((LivingEntityRenderer<?, ?>)(Object)this).getModel() instanceof PlayerModel<?> model) {
             ExcaliburGrip.settle(model, player, partial);
             dev.starcrown.EaReleasePose.settle(model, player, partial);
+            dev.starcrown.WeaponRig.pose(model, player, partial);
         }
+    }
+
+    @Inject(method = {
+            "render(Lnet/minecraft/world/entity/LivingEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
+            "m_7392_(Lnet/minecraft/world/entity/LivingEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V"
+    }, at = @At("RETURN"), remap = false, require = 1)
+    private void starcrown$finish(LivingEntity entity,float yaw,float partial,PoseStack pose,MultiBufferSource buffers,
+                                  int light,CallbackInfo ci) {
+        if (entity instanceof AbstractClientPlayer) dev.starcrown.WeaponRig.finish();
     }
 }

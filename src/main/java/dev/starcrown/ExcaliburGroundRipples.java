@@ -242,7 +242,7 @@ final class ExcaliburGroundRipples {
         if (!level.hasChunkAt(pos.set(c.x, layer, c.z))) return;
         for (int y = layer + 1; y >= layer - 3; y--) {
             pos.set(c.x, y, c.z);
-            var shape = level.getBlockState(pos).getCollisionShape(level, pos, context);
+            var shape = ExcaliburLake.tread(level.getBlockState(pos), level, pos, context);
             if (shape.isEmpty()) continue;
             if (shape == Shapes.block()) {
                 for (int i = 0; i < 4; i++) if (c.height[i] == NONE) c.height[i] = y + 1;

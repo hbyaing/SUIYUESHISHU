@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "phase=0": {
+      "model": "starcrowndoll:block/evermere_spring0"
+    },
+    "phase=1": {
+      "model": "starcrowndoll:block/evermere_spring1"
+    },
+    "phase=2": {
+      "model": "starcrowndoll:block/evermere_spring2"
+    },
+    "phase=3": {
+      "model": "starcrowndoll:block/evermere_spring3"
+    },
+    "phase=4": {
+      "model": "starcrowndoll:block/evermere_spring4"
+    }
+  }
+}

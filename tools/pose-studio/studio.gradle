@@ -1,0 +1,15 @@
+sourceSets {
+    poseStudio {
+        java.srcDir 'tools/pose-studio/java'
+        resources.srcDir 'tools/pose-studio/resources'
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += output + sourceSets.main.runtimeClasspath
+    }
+}
+tasks.register('studioJar', Jar) {
+    archiveBaseName='StarcrownPoseStudio-1.20.1'
+    archiveVersion='2.0.3'
+    from sourceSets.poseStudio.output
+}
+reobf { studioJar {} }
+tasks.named('studioJar').configure { finalizedBy 'reobfStudioJar' }

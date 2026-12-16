@@ -28,6 +28,7 @@ final class ExcaliburWindStrike {
     private final int power;
     private final Set<Integer> touched = new HashSet<>();
     private double previous;
+    private boolean rewarded;
 
     static double duration(double distance) { return Math.min(10,1.6+.36*distance); }
     static double scale(int power) { return switch(power){case 3 -> 1.72; case 2 -> 1.33; default -> 1;}; }
@@ -74,6 +75,10 @@ final class ExcaliburWindStrike {
             touched.add(target.getId());
             float damage=power==3?22:power==2?16:12;
             if(!target.hurt(caster.damageSources().playerAttack(caster),damage))continue;
+            if(!rewarded) {
+                rewarded=true;
+                ExcaliburPower.gain(caster,ExcaliburPower.windReward(power));
+            }
             target.knockback(power==3?2.05:power==2?1.68:1.5,-direction.x,-direction.z);
             if(power>1) {
                 double resistance=target.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.KNOCKBACK_RESISTANCE);

@@ -166,6 +166,8 @@
       "count": 1,
       "values": [0.0]
     },
+    { "name": "Surge", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "Shimmer", "type": "float", "count": 1, "values": [0.0] },
     {
       "name": "GuardUV",
       "type": "float",

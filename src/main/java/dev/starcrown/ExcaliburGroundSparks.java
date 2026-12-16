@@ -130,7 +130,7 @@ final class ExcaliburGroundSparks {
             if (y <= position.y + 1.05 && y >= position.y - 12) return new Vec3(position.x, y, position.z);
         }
         var hit = player.level().clip(new ClipContext(position.add(0, 1.05, 0), position.add(0, -12, 0),
-                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+                ClipContext.Block.COLLIDER, ExcaliburLake.supported(player) ? ClipContext.Fluid.WATER : ClipContext.Fluid.NONE, player));
         return hit.getType() == HitResult.Type.BLOCK && !hit.isInside() ? hit.getLocation() : null;
     }
 }

@@ -40,14 +40,22 @@ public final class ExcaliburChargePose implements IClientItemExtensions {
         return stack.getItem() instanceof ExcaliburItem && ExcaliburItem.invoking(stack) ? hand : null;
     }
 
+    /** Continue holding the sword in both hands through contact, independently of gameplay use. */
+    static InteractionHand twoHanded(Player player) {
+        var hand = chantHand(player);
+        if (hand != null) return hand;
+        var stroke = ExcaliburChant.Client.swordStroke(player, Minecraft.getInstance().getFrameTime());
+        return stroke == null ? null : stroke.hand();
+    }
+
     /** The other held item yields to either an accepted EX or an actively charging Invisible Air. */
     public static InteractionHand chargingHand(Player player) {
-        var hand = chantHand(player);
+        var hand = twoHanded(player);
         if (hand != null) return hand;
         if (player.isAlive() && player.isUsingItem() && player.getUseItem().getItem() instanceof ExcaliburItem
                 && ExcaliburItem.guarding(player.getUseItem()))
             return player.getUsedItemHand();
-        return null;
+        return ExcaliburMotion.restingHand(player);
     }
 
     static float chargeAge(Player player, float partial) {
@@ -66,12 +74,7 @@ public final class ExcaliburChargePose implements IClientItemExtensions {
         var hand = arm == player.getMainArm() ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
         var held = player.getItemInHand(hand);
         if (!(held.getItem() instanceof ExcaliburItem)) return false;
-        boolean gatheringWind = ExcaliburItem.guarding(held) && player.isUsingItem() && player.getUsedItemHand() == hand;
-        if (!gatheringWind && chantHand(player) != hand) {
-            placeFirstPersonSword(pose, arm, 0F, equip, swing);
-            return true;
-        }
-        placeChargingSword(pose, player, arm, partial, equip);
+        ExcaliburView.sample(player,arm,partial,equip).apply(pose,arm==HumanoidArm.LEFT);
         return true;
     }
 
@@ -80,26 +83,8 @@ public final class ExcaliburChargePose implements IClientItemExtensions {
                                              ItemStack stack, ItemDisplayContext context, boolean left) {
         var arm = left ? HumanoidArm.LEFT : HumanoidArm.RIGHT;
         var hand = arm == player.getMainArm() ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
-        if (!ExcaliburItem.isConcealed(stack) && chantHand(player) == hand)
+        if (!ExcaliburItem.isConcealed(stack) && twoHanded(player) == hand)
             gatherOnBlade(pose, buffers, player, stack, context, left, Minecraft.getInstance().getFrameTime());
-    }
-
-    static void placeChargingSword(PoseStack pose, LocalPlayer player, HumanoidArm arm, float partial, float equip) {
-        placeFirstPersonSword(pose, arm, ease(chargeAge(player, partial) / 10F), equip, 0F);
-    }
-
-    /** Camera-space hilt positions fitted to the side grip and raised grip in the reference's 16:9 view. */
-    private static void placeFirstPersonSword(PoseStack pose, HumanoidArm arm, float raised, float equip, float swing) {
-        int side = arm == HumanoidArm.RIGHT ? 1 : -1;
-        float arc = Mth.sin(Mth.sqrt(swing) * Mth.PI);
-        float slash = Mth.sin(swing * Mth.PI);
-        // Rotate about the blue winding. Pull slightly away from the near plane during the cut.
-        pose.translate(side * (Mth.lerp(raised, .437F, 0F) - .14F * arc),
-                Mth.lerp(raised, -.358F, -.165F) + .11F * slash - .48F * equip,
-                Mth.lerp(raised, -.488F, -.38F) - .14F * arc);
-        pose.mulPose(Axis.ZP.rotationDegrees(side * (Mth.lerp(raised, 11.6F, 0F) + 58F * arc)));
-        pose.mulPose(Axis.XP.rotationDegrees(Mth.lerp(raised, 16.5F, 4F) - 37F * slash));
-        pose.mulPose(Axis.YP.rotationDegrees(side * (Mth.lerp(raised, -70F, 0F) - 14F * arc)));
     }
 
     static float ease(float value) {
@@ -120,7 +105,7 @@ public final class ExcaliburChargePose implements IClientItemExtensions {
         @Override
         public void render(PoseStack pose, MultiBufferSource buffers, int light, AbstractClientPlayer player,
                            float limbSwing, float limbAmount, float partial, float age, float yaw, float pitch) {
-            var hand = chantHand(player);
+            var hand = twoHanded(player);
             if (hand == null) return;
             var stack = player.getItemInHand(hand);
             if (!(stack.getItem() instanceof ExcaliburItem)) return;
@@ -148,7 +133,8 @@ public final class ExcaliburChargePose implements IClientItemExtensions {
         pose.pushPose();
         try {
             model.applyTransform(context, pose, left);
-            float age = chargeAge(player, partial);
+            var stroke=ExcaliburChant.Client.swordStroke(player,partial);
+            float age = stroke==null ? chargeAge(player,partial) : ExcaliburChant.PREPARE_TICKS+stroke.tick();
             // part_1 runs from OBJ y=.667382 to 1.710300 on x=z=.5. The item renderer subtracts .5.
             Vec3 root = bladePoint(pose, .167382F), tip = bladePoint(pose, 1.210300F);
             ExcaliburVisuals.chargeAt(buffers, age, root, tip, context.firstPerson(), player.getId());

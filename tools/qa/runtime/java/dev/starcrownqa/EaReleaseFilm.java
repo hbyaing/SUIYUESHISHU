@@ -17,10 +17,11 @@ final class EaReleaseFilm {
     private static ByteBuffer pixels;
     private static int frame;
     private static double last=-1;
+    private static final double INTERVAL=Boolean.getBoolean("holy.duel")?.12:.31;
     private EaReleaseFilm() {}
 
     static boolean capture(Minecraft mc,double worldTime,float age,long release){
-        if(worldTime<last+.31 || frame>=1260)return false;
+        if(worldTime<last+INTERVAL || frame>=1260)return false;
         last=worldTime;
         try{
             var target=mc.getMainRenderTarget();

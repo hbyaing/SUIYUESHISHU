@@ -1,0 +1,761 @@
+{
+  "bones": [
+    "hips",
+    "waist",
+    "chest",
+    "head",
+    "r_upper",
+    "r_fore",
+    "r_hand",
+    "r_thigh",
+    "r_shin",
+    "r_foot",
+    "l_upper",
+    "l_fore",
+    "l_hand",
+    "l_thigh",
+    "l_shin",
+    "l_foot",
+    "prop",
+    "camera"
+  ],
+  "actions": [
+    {
+      "key": "ready",
+      "label": "站立",
+      "group": "常态",
+      "length": 80,
+      "loop": true,
+      "marks": [
+        {
+          "name": "呼吸循环",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "半程",
+          "frame": 40,
+          "tick": 20
+        },
+        {
+          "name": "回环",
+          "frame": 80,
+          "tick": 40
+        }
+      ]
+    },
+    {
+      "key": "rest",
+      "label": "拄剑",
+      "group": "常态",
+      "length": 46,
+      "loop": false,
+      "marks": [
+        {
+          "name": "静立满 160 刻",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "过渡中点",
+          "frame": 24,
+          "tick": 12
+        },
+        {
+          "name": "拄剑保持",
+          "frame": 46,
+          "tick": 23
+        }
+      ]
+    },
+    {
+      "key": "walk",
+      "label": "行走",
+      "group": "常态",
+      "length": 40,
+      "loop": true,
+      "marks": [
+        {
+          "name": "步态起点",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "换脚",
+          "frame": 20,
+          "tick": 10
+        },
+        {
+          "name": "完整步幅",
+          "frame": 40,
+          "tick": 20
+        }
+      ]
+    },
+    {
+      "key": "sprint",
+      "label": "奔跑",
+      "group": "常态",
+      "length": 32,
+      "loop": true,
+      "marks": [
+        {
+          "name": "步态起点",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "换脚",
+          "frame": 16,
+          "tick": 8
+        },
+        {
+          "name": "完整步幅",
+          "frame": 32,
+          "tick": 16
+        }
+      ]
+    },
+    {
+      "key": "draw",
+      "label": "拿出圣剑",
+      "group": "常态",
+      "length": 28,
+      "loop": false,
+      "marks": [
+        {
+          "name": "取出",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "抬手",
+          "frame": 7,
+          "tick": 3.6
+        },
+        {
+          "name": "翻转",
+          "frame": 14,
+          "tick": 6.8
+        },
+        {
+          "name": "减速",
+          "frame": 21,
+          "tick": 10.3
+        },
+        {
+          "name": "入位",
+          "frame": 28,
+          "tick": 14
+        }
+      ]
+    },
+    {
+      "key": "swing",
+      "label": "挥剑",
+      "group": "挥剑",
+      "length": 62,
+      "loop": false,
+      "marks": [
+        {
+          "name": "起手",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "引拍",
+          "frame": 11,
+          "tick": 5.4
+        },
+        {
+          "name": "刀光接触",
+          "frame": 14,
+          "tick": 7
+        },
+        {
+          "name": "可接下一段",
+          "frame": 24,
+          "tick": 12
+        },
+        {
+          "name": "回收",
+          "frame": 41,
+          "tick": 20.5
+        },
+        {
+          "name": "归位",
+          "frame": 62,
+          "tick": 30.8
+        }
+      ]
+    },
+    {
+      "key": "return",
+      "label": "回斩",
+      "group": "挥剑",
+      "length": 62,
+      "loop": false,
+      "marks": [
+        {
+          "name": "起手",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "低位",
+          "frame": 9,
+          "tick": 4.4
+        },
+        {
+          "name": "刀光接触",
+          "frame": 14,
+          "tick": 7
+        },
+        {
+          "name": "可接下一段",
+          "frame": 24,
+          "tick": 12
+        },
+        {
+          "name": "回收",
+          "frame": 42,
+          "tick": 21
+        },
+        {
+          "name": "归位",
+          "frame": 62,
+          "tick": 30.8
+        }
+      ]
+    },
+    {
+      "key": "guard",
+      "label": "格挡蓄力",
+      "group": "风王",
+      "length": 120,
+      "loop": false,
+      "marks": [
+        {
+          "name": "开始防御",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "完美格挡窗结束",
+          "frame": 10,
+          "tick": 5
+        },
+        {
+          "name": "风压一阶",
+          "frame": 24,
+          "tick": 12
+        },
+        {
+          "name": "二阶",
+          "frame": 60,
+          "tick": 30
+        },
+        {
+          "name": "满蓄保持",
+          "frame": 120,
+          "tick": 60
+        }
+      ]
+    },
+    {
+      "key": "parry",
+      "label": "完美格挡",
+      "group": "风王",
+      "length": 18,
+      "loop": false,
+      "marks": [
+        {
+          "name": "成功格挡",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "格挡光结束",
+          "frame": 18,
+          "tick": 9
+        }
+      ]
+    },
+    {
+      "key": "wind",
+      "label": "风王铁槌",
+      "group": "风王",
+      "length": 48,
+      "loop": false,
+      "marks": [
+        {
+          "name": "松手发射",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "风压推进",
+          "frame": 12,
+          "tick": 6
+        },
+        {
+          "name": "风压表现结束",
+          "frame": 48,
+          "tick": 24
+        }
+      ]
+    },
+    {
+      "key": "veil",
+      "label": "隐藏圣剑",
+      "group": "风王",
+      "length": 52,
+      "loop": false,
+      "marks": [
+        {
+          "name": "隐剑开始",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "刃身隐去",
+          "frame": 44,
+          "tick": 22
+        },
+        {
+          "name": "风层稳定",
+          "frame": 52,
+          "tick": 26
+        }
+      ]
+    },
+    {
+      "key": "dash",
+      "label": "突进",
+      "group": "魔力",
+      "length": 22,
+      "loop": false,
+      "marks": [
+        {
+          "name": "突进开始",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "突进残影结束",
+          "frame": 22,
+          "tick": 11
+        }
+      ]
+    },
+    {
+      "key": "rise",
+      "label": "右下挑",
+      "group": "魔力",
+      "length": 44,
+      "loop": false,
+      "marks": [
+        {
+          "name": "起手",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "预备结束",
+          "frame": 10,
+          "tick": 4.8
+        },
+        {
+          "name": "剑气脱离",
+          "frame": 14,
+          "tick": 7
+        },
+        {
+          "name": "挥扫结束",
+          "frame": 18,
+          "tick": 9.1
+        },
+        {
+          "name": "收势",
+          "frame": 28,
+          "tick": 14
+        },
+        {
+          "name": "归位",
+          "frame": 42,
+          "tick": 21
+        },
+        {
+          "name": "结束",
+          "frame": 44,
+          "tick": 22
+        }
+      ]
+    },
+    {
+      "key": "sweep",
+      "label": "横扫",
+      "group": "魔力",
+      "length": 44,
+      "loop": false,
+      "marks": [
+        {
+          "name": "起手",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "预备结束",
+          "frame": 10,
+          "tick": 4.8
+        },
+        {
+          "name": "剑气脱离",
+          "frame": 14,
+          "tick": 7
+        },
+        {
+          "name": "挥扫结束",
+          "frame": 18,
+          "tick": 9.1
+        },
+        {
+          "name": "收势",
+          "frame": 28,
+          "tick": 14
+        },
+        {
+          "name": "归位",
+          "frame": 42,
+          "tick": 21
+        },
+        {
+          "name": "结束",
+          "frame": 44,
+          "tick": 22
+        }
+      ]
+    },
+    {
+      "key": "back",
+      "label": "左下挑",
+      "group": "魔力",
+      "length": 44,
+      "loop": false,
+      "marks": [
+        {
+          "name": "起手",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "预备结束",
+          "frame": 10,
+          "tick": 4.8
+        },
+        {
+          "name": "剑气脱离",
+          "frame": 14,
+          "tick": 7
+        },
+        {
+          "name": "挥扫结束",
+          "frame": 18,
+          "tick": 9.1
+        },
+        {
+          "name": "收势",
+          "frame": 28,
+          "tick": 14
+        },
+        {
+          "name": "归位",
+          "frame": 42,
+          "tick": 21
+        },
+        {
+          "name": "结束",
+          "frame": 44,
+          "tick": 22
+        }
+      ]
+    },
+    {
+      "key": "drop",
+      "label": "下劈",
+      "group": "魔力",
+      "length": 44,
+      "loop": false,
+      "marks": [
+        {
+          "name": "起手",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "预备结束",
+          "frame": 10,
+          "tick": 4.8
+        },
+        {
+          "name": "剑气脱离",
+          "frame": 14,
+          "tick": 7
+        },
+        {
+          "name": "挥扫结束",
+          "frame": 18,
+          "tick": 9.1
+        },
+        {
+          "name": "收势",
+          "frame": 28,
+          "tick": 14
+        },
+        {
+          "name": "归位",
+          "frame": 42,
+          "tick": 21
+        },
+        {
+          "name": "结束",
+          "frame": 44,
+          "tick": 22
+        }
+      ]
+    },
+    {
+      "key": "blink",
+      "label": "瞬闪",
+      "group": "圣光",
+      "length": 26,
+      "loop": false,
+      "marks": [
+        {
+          "name": "瞬闪抵达",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "前伸",
+          "frame": 8,
+          "tick": 4.2
+        },
+        {
+          "name": "突刺收势",
+          "frame": 26,
+          "tick": 13
+        }
+      ]
+    },
+    {
+      "key": "sunwave",
+      "label": "黄金光波",
+      "group": "圣光",
+      "length": 66,
+      "loop": false,
+      "marks": [
+        {
+          "name": "追击起手",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "光波发出",
+          "frame": 14,
+          "tick": 7
+        },
+        {
+          "name": "推进结束",
+          "frame": 46,
+          "tick": 23
+        },
+        {
+          "name": "余光消散",
+          "frame": 66,
+          "tick": 33
+        }
+      ]
+    },
+    {
+      "key": "prepare",
+      "label": "准备解放",
+      "group": "解放",
+      "length": 20,
+      "loop": false,
+      "marks": [
+        {
+          "name": "潜行使用",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "进入吟唱",
+          "frame": 20,
+          "tick": 10
+        }
+      ]
+    },
+    {
+      "key": "excalibur",
+      "label": "EX 咖喱棒",
+      "group": "解放",
+      "length": 500,
+      "loop": false,
+      "marks": [
+        {
+          "name": "吟唱计时开始",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "结界开启",
+          "frame": 19,
+          "tick": 9.5
+        },
+        {
+          "name": "显形",
+          "frame": 62,
+          "tick": 31
+        },
+        {
+          "name": "风层退去",
+          "frame": 86,
+          "tick": 43
+        },
+        {
+          "name": "末句",
+          "frame": 206,
+          "tick": 103
+        },
+        {
+          "name": "举剑",
+          "frame": 231,
+          "tick": 115.4
+        },
+        {
+          "name": "转刃",
+          "frame": 248,
+          "tick": 124
+        },
+        {
+          "name": "举剑到位",
+          "frame": 292,
+          "tick": 146
+        },
+        {
+          "name": "真名音轨",
+          "frame": 306,
+          "tick": 152.8
+        },
+        {
+          "name": "蓄力",
+          "frame": 311,
+          "tick": 155.4
+        },
+        {
+          "name": "蓄势",
+          "frame": 396,
+          "tick": 198
+        },
+        {
+          "name": "下挥",
+          "frame": 436,
+          "tick": 218
+        },
+        {
+          "name": "出束",
+          "frame": 464,
+          "tick": 232
+        },
+        {
+          "name": "收势开始",
+          "frame": 472,
+          "tick": 236
+        },
+        {
+          "name": "落点爆破",
+          "frame": 496,
+          "tick": 248
+        },
+        {
+          "name": "动作结束",
+          "frame": 500,
+          "tick": 250
+        }
+      ]
+    },
+    {
+      "key": "ea_ready",
+      "label": "乖离剑站立",
+      "group": "Ea",
+      "length": 80,
+      "loop": true,
+      "marks": [
+        {
+          "name": "呼吸循环",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "半程",
+          "frame": 40,
+          "tick": 20
+        },
+        {
+          "name": "回环",
+          "frame": 80,
+          "tick": 40
+        }
+      ]
+    },
+    {
+      "key": "ea_walk",
+      "label": "乖离剑行走",
+      "group": "Ea",
+      "length": 40,
+      "loop": true,
+      "marks": [
+        {
+          "name": "步态起点",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "换脚",
+          "frame": 20,
+          "tick": 10
+        },
+        {
+          "name": "完整步幅",
+          "frame": 40,
+          "tick": 20
+        }
+      ]
+    },
+    {
+      "key": "ea_sprint",
+      "label": "乖离剑奔跑",
+      "group": "Ea",
+      "length": 32,
+      "loop": true,
+      "marks": [
+        {
+          "name": "步态起点",
+          "frame": 0,
+          "tick": 0
+        },
+        {
+          "name": "换脚",
+          "frame": 16,
+          "tick": 8
+        },
+        {
+          "name": "完整步幅",
+          "frame": 32,
+          "tick": 16
+        }
+      ]
+    }
+  ]
+}

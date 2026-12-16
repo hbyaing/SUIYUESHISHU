@@ -6,6 +6,8 @@ uniform mat4 ProjMat;
 uniform vec4 GuardUV;
 uniform vec4 SwordUV;
 uniform float BladeCharge;
+uniform float Surge;
+uniform float Shimmer;
 uniform vec4 ColorModulator;
 uniform float FogStart;
 uniform float FogEnd;
@@ -36,7 +38,7 @@ void main() {
     vec4 lit = surface * vertexColor * ColorModulator;
     lit.rgb = mix(overlayColor.rgb, lit.rgb, overlayColor.a);
     lit *= lightMapColor;
-    if (BladeCharge > 0.0) {
+    if (BladeCharge > 0.0 || Surge > 0.0) {
         // Coordinates in the source OBJ's 512 x 1024 atlas, independent of Minecraft atlas packing.
         vec2 p = (texCoord0 - SwordUV.xy) / SwordUV.zw * vec2(512.0, 1024.0);
         bool blade = p.x >= 7.0 && p.x <= 217.0 && p.y >= 7.0 && p.y <= 1017.0;
@@ -53,6 +55,19 @@ void main() {
             emission += vec3(.055, .065, .085) * ridge;
             emission *= .91 + .09 * silver + .038 * bevel * (1.0 - .6 * edge);
             lit.rgb = mix(lit.rgb, max(lit.rgb, emission * ColorModulator.rgb), BladeCharge);
+            if (Surge > 0.0) {
+                // Warm facets, dark engraved lettering and a narrow hot bevel on the original OBJ.
+                float y = baseCap ? 0.0 : clamp((1016.-p.y)/1008.,0.,1.);
+                float ignite = smoothstep(-.075,.075,Surge*1.17-.085-y);
+                float drain = smoothstep(-.075,.075,(Surge-1.)*1.17-.085-(1.-y));
+                float travel = pow(.5+.5*cos(6.283185*(1.3*y-Shimmer*.75+.11*across)),9.);
+                float face = smoothstep(.34,.93,silver+.10*bevel);
+                vec3 metal = mix(vec3(.99,.48,.016),vec3(1.,.90,.22),face);
+                metal = mix(metal,vec3(1.,.998,.71),edge*.92);
+                metal += (.48*ridge+travel)*vec3(.06,.102,.21);
+                metal *= mix(vec3(.68,.55,.31),vec3(1.),smoothstep(.29,.60,silver));
+                lit.rgb=mix(lit.rgb,metal*ColorModulator.rgb,ignite*(1.-drain));
+            }
         }
     }
     fragColor = linear_fog(lit, vertexDistance, FogStart, FogEnd, FogColor);

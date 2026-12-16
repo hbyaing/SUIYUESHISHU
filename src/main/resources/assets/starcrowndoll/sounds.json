@@ -91,6 +91,14 @@
       }
     ]
   },
+  "excalibur_swing": {
+    "subtitle": "subtitles.starcrowndoll.excalibur_swing",
+    "sounds": ["starcrowndoll:excalibur/swing"]
+  },
+  "excalibur_return": {
+    "subtitle": "subtitles.starcrowndoll.excalibur_swing",
+    "sounds": ["starcrowndoll:excalibur/return"]
+  },
   "excalibur_slash": {
     "subtitle": "subtitles.starcrowndoll.excalibur_slash",
     "sounds": [

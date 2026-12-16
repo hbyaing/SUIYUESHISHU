@@ -6,6 +6,7 @@ uniform mat4 InverseVP;
 uniform vec4 Lamp;
 uniform vec4 Target;
 uniform vec3 HitNormal;
+uniform vec3 Front;
 uniform float Strength;
 in vec2 uv;
 out vec4 fragColor;
@@ -23,7 +24,7 @@ void main(){
     if(dot(n,dir)>0.)n=-n;
     bool release=Target.w>.5;
     float t=Lamp.w;
-    float ascent=release?0.:smoothstep(90.,106.,t)*(1.-smoothstep(142.,160.,t));
+    float ascent=release?0.:smoothstep(90.,106.,t)*(1.-.28*smoothstep(142.,178.,t));
     float impact=release?smoothstep(16.,17.,t)*(1.-smoothstep(41.,79.,t)):0.;
     float blaze=release?peak(t,1.,3.5)+step(16.,t)*.94*peak(t,16.8,3.):.73*peak(t,104.,3.3)+.38*peak(t,230.,4.4);
     float charge=release?1.-smoothstep(6.,24.,t):.27+.46*smoothstep(2.,96.,t)+.38*ascent+.42*smoothstep(162.,227.,t);
@@ -64,7 +65,12 @@ void main(){
             float tail=smoothstep(7.75,19.5,t);
             float s=clamp(dot(pos-cast,path)/max(dot(path,path),.01),tail,reach);
             float dist=length(cast+s*path-pos);
-            col+=gold*exp(-dist/(2.4+3.*s))*1.08*(1.-smoothstep(12.,20.,t));
+            vec3 bow=pos-Front;
+            float spread=smoothstep(1.,9.,length(path)*reach);
+            bow.y-=2.6*spread;
+            float head=length(bow*mix(vec3(1.,1.6,1.),vec3(.74,.89,.74),spread));
+            col+=vec3(1.,.66,.18)*exp(-head*.19)*1.36*smoothstep(0.,3.,t)*(1.-smoothstep(15.,19.,t));
+            col+=gold*exp(-dist/(2.4+2.5*s+2.8*smoothstep(1.,9.,length(path)*s)))*1.02*(1.-smoothstep(12.,20.,t));
             if(solid && t>=16. && t<59.){
                 vec3 v=pos-Target.xyz;
                 float elevation=dot(v,HitNormal);

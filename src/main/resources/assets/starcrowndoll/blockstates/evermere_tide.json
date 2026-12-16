@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "phase=0": {
+      "model": "starcrowndoll:block/evermere_tide0"
+    },
+    "phase=1": {
+      "model": "starcrowndoll:block/evermere_tide1"
+    },
+    "phase=2": {
+      "model": "starcrowndoll:block/evermere_tide2"
+    },
+    "phase=3": {
+      "model": "starcrowndoll:block/evermere_tide3"
+    },
+    "phase=4": {
+      "model": "starcrowndoll:block/evermere_tide4"
+    }
+  }
+}

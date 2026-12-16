@@ -1,0 +1,19 @@
+{
+  "structures": [
+    {
+      "structure": "starcrowndoll:evermere",
+      "weight": 1
+    }
+  ],
+  "placement": {
+    "type": "minecraft:random_spread",
+    "spacing": 68,
+    "separation": 32,
+    "salt": 91361047,
+    "spread_type": "triangular",
+    "exclusion_zone": {
+      "other_set": "minecraft:villages",
+      "chunk_count": 9
+    }
+  }
+}

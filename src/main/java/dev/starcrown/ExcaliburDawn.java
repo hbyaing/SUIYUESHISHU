@@ -36,7 +36,7 @@ public final class ExcaliburDawn {
     private static Scene pending;
     private static Light last;
     private static double seen;
-    private record Light(Vec3 source,Vec3 end,Vec3 normal,float age,float intensity,boolean beam){}
+    private record Light(Vec3 source,Vec3 end,Vec3 normal,float age,float intensity,boolean beam,Vec3 front){}
     private record Scene(Matrix4f view,Matrix4f projection,Vec3 eye,float partial,Light light){}
     private ExcaliburDawn(){}
 
@@ -77,7 +77,7 @@ public final class ExcaliburDawn {
             float strength=(1-step(r,49,103))*(1-step(age,47,83));
             if(strength>.001 && (best==null||best.intensity<strength))
                 best=new Light(cast.start(),cast.end(),
-                        cast.hitFace()==null?Vec3.ZERO:Vec3.atLowerCornerOf(cast.hitFace().getNormal()),age,strength,true);
+                        cast.hitFace()==null?Vec3.ZERO:Vec3.atLowerCornerOf(cast.hitFace().getNormal()),age,strength,true,cast.path().core(ExcaliburGroundPath.reach(age)));
         }
         if(ExcaliburChant.Client.hasActiveCasts())for(var p:level.players()){
             int t=ExcaliburChant.elapsed(p);
@@ -85,13 +85,13 @@ public final class ExcaliburDawn {
             Vec3 here=p.getPosition(partial);
             float strength=step(t+partial,0,38)*(1-step((float)here.distanceTo(eye),25,69));
             if(strength>.001 && (best==null||best.intensity<strength))
-                best=new Light(here,here,Vec3.ZERO,t+partial,strength,false);
+                best=new Light(here,here,Vec3.ZERO,t+partial,strength,false,here);
         }
         if(best!=null){seen=tick;last=best;return best;}
         if(last==null)return null;
         float gap=(float)(tick-seen);
         if(last.beam||gap<0||gap>=10||last.source.distanceToSqr(eye)>80*80){last=null;return null;}
-        return new Light(last.source,last.end,Vec3.ZERO,last.age,last.intensity*(1-step(gap,0,10)),false);
+        return new Light(last.source,last.end,Vec3.ZERO,last.age,last.intensity*(1-step(gap,0,10)),false,last.source);
     }
 
     @SubscribeEvent(priority=EventPriority.LOW)
@@ -106,7 +106,7 @@ public final class ExcaliburDawn {
             if(!ExcaliburChant.Client.hasActiveCasts() && last==null){
                 boolean hasBeam=false;
                 for(var v:ExcaliburVisuals.activeEffects())if(v.cue().kind()==ExcaliburEffects.Kind.BEAM){hasBeam=true;break;}
-                if(!hasBeam && !ExcaliburVisuals.windActive())return;
+                if(!hasBeam && !ExcaliburVisuals.windActive() && !(ShaderPackCompat.active() && ExcaliburLakeWake.active()))return;
             }
             var eye=event.getCamera().getPosition();
             float partial=event.getPartialTick();
@@ -162,6 +162,8 @@ public final class ExcaliburDawn {
         program.safeGetUniform("InverseVP").set(vp.invert());
         program.safeGetUniform("Lamp").set((float)origin.x,(float)origin.y,(float)origin.z,l.age);
         program.safeGetUniform("Target").set((float)hit.x,(float)hit.y,(float)hit.z,l.beam?1:0);
+        Vec3 front=l.front.subtract(data.eye);
+        program.safeGetUniform("Front").set((float)front.x,(float)front.y,(float)front.z);
         program.safeGetUniform("HitNormal").set((float)l.normal.x,(float)l.normal.y,(float)l.normal.z);
         program.safeGetUniform("Strength").set((float)(l.intensity*VfxClientConfig.EXCALIBUR_LIGHT.get()));
         var b=Tesselator.getInstance().getBuilder();

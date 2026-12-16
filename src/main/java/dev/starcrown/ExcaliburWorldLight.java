@@ -47,7 +47,13 @@ public abstract class ExcaliburWorldLight extends RenderType {
     static RenderType wind(ResourceLocation atlas) {
         return create("excalibur_wind", DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS,
                 131072, false, false, CompositeState.builder()
-                        .setShaderState(new ShaderStateShard(() -> windShader))
+                         .setShaderState(new ShaderStateShard(() -> {
+                            if (windShader != null) {
+                                double ticks = ExcaliburVisuals.beamClock() + net.minecraft.client.Minecraft.getInstance().getFrameTime();
+                                windShader.safeGetUniform("WindPhase").set((float)((ticks / 60.) % (2*Math.PI)));
+                            }
+                            return windShader;
+                        }))
                         .setTextureState(new TextureStateShard(atlas, true, false))
                         .setTransparencyState(WORLD_LIGHT_BLEND)
                         .setDepthTestState(LEQUAL_DEPTH_TEST).setWriteMaskState(COLOR_WRITE)

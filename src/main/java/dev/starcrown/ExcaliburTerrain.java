@@ -29,7 +29,7 @@ import net.minecraftforge.fml.config.ModConfig;
 public final class ExcaliburTerrain {
     private static final ForgeConfigSpec.Builder CONFIG = new ForgeConfigSpec.Builder();
     public static final ForgeConfigSpec.BooleanValue CARVE = CONFIG
-            .comment("Allow Excalibur's true-name impact to carve a crater and the solid blocks intersecting its golden pillar.")
+            .comment("Allow Excalibur to carve the traveling beam's path, impact crater and pillar.")
             .define("excaliburImpactTerrain", true);
     private static final ForgeConfigSpec SPEC = CONFIG.build();
     private static final Deque<Impact> PENDING = new ArrayDeque<>();
@@ -43,13 +43,18 @@ public final class ExcaliburTerrain {
         final ServerPlayer owner;
         final ServerLevel level;
         final BlockHitResult hit;
+        final ExcaliburGroundPath path;
+        final Carve carve;
+        double previous;
         final int due;
         boolean left;
 
-        Impact(ServerPlayer player, BlockHitResult hit) {
+        Impact(ServerPlayer player, ExcaliburGroundPath path) {
             owner = player;
             level = player.serverLevel();
-            this.hit = hit;
+            this.path = path;
+            hit = path.impact();
+            carve = new Carve(this);
             due = level.getServer().getTickCount() + ExcaliburEffects.IMPACT_DELAY_TICKS;
         }
 
@@ -59,20 +64,28 @@ public final class ExcaliburTerrain {
         }
     }
 
-    static void schedule(ServerPlayer player, BlockHitResult hit) {
-        PENDING.addLast(new Impact(player, hit));
+    static void schedule(ServerPlayer player, ExcaliburGroundPath path) {
+        PENDING.addLast(new Impact(player, path));
     }
 
     @SubscribeEvent
     public static void tick(TickEvent.ServerTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         int tick = event.getServer().getTickCount();
-        while (!PENDING.isEmpty() && tick - PENDING.getFirst().due >= 0) {
+        for (int count = PENDING.size(); count > 0; count--) {
             Impact impact = PENDING.removeFirst();
-            if (impact.mayCarve() && impact.level.isLoaded(impact.hit.getBlockPos())
-                    && ForgeEventFactory.getMobGriefingEvent(impact.level, impact.owner)) {
-                new Carve(impact).apply();
+            int age = ExcaliburEffects.IMPACT_DELAY_TICKS + (tick - impact.due);
+            boolean contact = age >= ExcaliburEffects.IMPACT_DELAY_TICKS;
+            if (!impact.mayCarve()) continue;
+            if (age > 0) {
+                double front = ExcaliburGroundPath.reach(age) * impact.path.length;
+                if (ForgeEventFactory.getMobGriefingEvent(impact.level, impact.owner)) {
+                    impact.carve.sweep(impact.previous, front);
+                    if (contact && impact.level.isLoaded(impact.hit.getBlockPos())) impact.carve.apply();
+                }
+                impact.previous = front;
             }
+            if (!contact) PENDING.addLast(impact);
         }
     }
 
@@ -132,6 +145,42 @@ public final class ExcaliburTerrain {
             // Context for blocks with source-dependent blast resistance. Never execute an explosion.
             resistanceContext = new Explosion(level, impact.owner, point.x, point.y, point.z,
                     ExcaliburImpact.CRATER_RADIUS, false, Explosion.BlockInteraction.KEEP);
+        }
+
+        /** Only visit the slice crossed this tick. Half-open projected distances prevent
+         * re-firing protection events on diagonals, including for cancelled block breaks. */
+        void sweep(double from, double to) {
+            var path = impact.path;
+            from = Math.max(.66, from);
+            if (to <= from) return;
+            Vec3 a = path.core(from / path.length), b = path.core(to / path.length);
+            double margin = ExcaliburGroundPath.halfWidth(to);
+            int left = (int)Math.floor(Math.min(a.x, b.x) - margin), right = (int)Math.floor(Math.max(a.x, b.x) + margin);
+            int near = (int)Math.floor(Math.min(a.z, b.z) - margin), far = (int)Math.floor(Math.max(a.z, b.z) + margin);
+            for (int z = near; z <= far; z++) for (int x = left; x <= right; x++) {
+                double dx = x + .5 - path.start.x, dz = z + .5 - path.start.z;
+                double d = dx * path.forward.x + dz * path.forward.z;
+                if (d <= from || d > to || d >= path.length - .5) continue;
+                double side = Math.abs(dx * path.forward.z - dz * path.forward.x);
+                double width = ExcaliburGroundPath.halfWidth(d);
+                if (side > width) continue;
+                double cross = Math.sqrt(1 - side * side / (width * width));
+                int surface = datum;
+                cursor.set(x, surface, z);
+                if (!level.getWorldBorder().isWithinBounds(cursor) || !level.isAreaLoaded(cursor, 1)) continue;
+                int bottom = Math.max(level.getMinBuildHeight(), d <= 2 ? surface + 1 : surface - (int)(2.15 * cross));
+                // Keep a broad base even at the banks, with a rounded crown above.
+                double crest = ExcaliburGroundPath.SHOULDER_HEIGHT
+                        + (ExcaliburGroundPath.CREST_HEIGHT - ExcaliburGroundPath.SHOULDER_HEIGHT) * cross;
+                int height = (int)Math.round(3 + (crest - 3) * ExcaliburGroundPath.expansion(d));
+                int top = Math.min(level.getMaxBuildHeight() - 1, surface + height);
+                for (int y = top; y >= bottom; y--) {
+                    cursor.set(x, y, z);
+                    BlockState state = level.getBlockState(cursor);
+                    if (!state.isAir() && !state.liquid() && mayChange(cursor, state, false))
+                        level.setBlock(cursor, state.getFluidState().createLegacyBlock(), UPDATE_FLAGS);
+                }
+            }
         }
 
         void apply() {

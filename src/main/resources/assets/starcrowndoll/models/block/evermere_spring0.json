@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:block/cube_all",
+  "textures": {
+    "all": "starcrowndoll:block/evermere_spring0"
+  }
+}

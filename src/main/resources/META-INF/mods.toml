@@ -3,7 +3,7 @@ loaderVersion="[47,)"
 license="All Rights Reserved"
 [[mods]]
 modId="starcrowndoll"
-version="1.20.81"
+version="1.20.100"
 displayName="以神戴冠"
 credits="Excalibur and Avalon sound effects and particle textures by Kenney (CC0 1.0)."
 description="坐姿皮肤玩偶、金色星冕与动态双星轨。"
@@ -32,3 +32,10 @@ mandatory=true
 versionRange="[5.11.0+1.20.1,6.0)"
 ordering="AFTER"
 side="BOTH"
+
+[[dependencies.starcrowndoll]]
+modId="photon"
+mandatory=true
+versionRange="[1.1.17,1.2)"
+ordering="AFTER"
+side="CLIENT"

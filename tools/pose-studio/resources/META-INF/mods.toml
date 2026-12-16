@@ -1,0 +1,21 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="All Rights Reserved"
+[[mods]]
+modId="starcrownstudio"
+version="2.0.3"
+displayName="以神戴冠 · 动作制作台"
+displayTest="IGNORE_ALL_VERSION"
+description="进游戏按 K。选动作，拖动彩色圆点，点保存就能试用。支持看全身和看双手。"
+[[dependencies.starcrownstudio]]
+modId="starcrowndoll"
+mandatory=true
+versionRange="[1.20.94,)"
+ordering="AFTER"
+side="CLIENT"
+[[dependencies.starcrownstudio]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.20.2)"
+ordering="NONE"
+side="CLIENT"

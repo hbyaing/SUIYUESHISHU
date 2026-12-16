@@ -73,6 +73,8 @@ public final class ExcaliburAirRefraction {
         // Independent local-space air sheets remain visible. Never sample any pack FBO,
         // including the reflection/shadow passes; toggling a pack must not need a resource reload.
         if (OPTIFINE || ShaderPackCompat.active() || ShaderPackCompat.shadowPass()) return;
+        float closing = ExcaliburUnseal.closing(bearer, stack);
+        if (closing >= 14F) return;
         var mc = Minecraft.getInstance();
         if (shader == null || unavailable || bearer != mc.player || mc.getCameraEntity() != bearer
                 || !mc.options.getCameraType().isFirstPerson() || Boolean.getBoolean("starcrown.disableAirRefraction")) return;
@@ -145,6 +147,7 @@ public final class ExcaliburAirRefraction {
             float pressure=bearer.isUsingItem() && bearer.getUseItem()==stack
                     ? ExcaliburChargePose.ease((bearer.getTicksUsingItem()+mc.getFrameTime())/ExcaliburItem.WIND_CHARGE) : 0F;
             shader.safeGetUniform("Pressure").set(pressure);
+            shader.safeGetUniform("AirGain").set(1F - ExcaliburChargePose.ease(closing / 14F));
             shader.safeGetUniform("CropOrigin").set((float)x, (float)y);
             shader.safeGetUniform("PatchSize").set((float)patchWidth, (float)patchHeight);
             shader.safeGetUniform("CopiedSize").set((float)w, (float)h);

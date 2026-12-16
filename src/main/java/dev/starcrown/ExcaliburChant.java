@@ -94,7 +94,7 @@ public final class ExcaliburChant {
 
     static void begin(ServerPlayer player, ItemStack sword, InteractionHand hand) {
         if (!player.isAlive() || player.isSpectator() || AvalonItem.isSheltered(player)
-                || player.getItemInHand(hand) != sword || ExcaliburCombat.remaining(player,ExcaliburCombat.Skill.LIGHT)>0 || !ExcaliburItem.invoking(sword)) return;
+                || !ExcaliburPower.full(player) || player.getItemInHand(hand) != sword || ExcaliburCombat.remaining(player,ExcaliburCombat.Skill.LIGHT)>0 || !ExcaliburItem.invoking(sword)) return;
         var sync = new Sync(player.getUUID(), player.level().dimension().location(), hand, player.level().getGameTime(), true, false);
         if (ACTIVE.putIfAbsent(player.getUUID(), new Cast(player, sword, sync)) != null) return;
         var movement=player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
@@ -134,11 +134,13 @@ public final class ExcaliburChant {
                     || !player.level().dimension().location().equals(cast.sync.dimension)
                     || player.getItemInHand(cast.sync.hand) != cast.sword || !ExcaliburItem.invoking(cast.sword)
                     || player.isUsingItem() && player.getUsedItemHand() != cast.sync.hand
-                    || ExcaliburCombat.remaining(player,ExcaliburCombat.Skill.LIGHT)>0) {
+                    || !ExcaliburPower.full(player) || ExcaliburCombat.remaining(player,ExcaliburCombat.Skill.LIGHT)>0) {
                 end(cast, false);
             } else if (player.level().getGameTime() - cast.sync.start >= DURATION) {
-                end(cast, true);
-                ExcaliburItem.releaseLight(player);
+                var path = ExcaliburGroundPath.trace(player);
+                end(cast, path != null);
+                if (path != null) ExcaliburItem.releaseLight(player, path);
+                else ExcaliburCombat.notice(player, "no_ground");
             }
         }
     }
@@ -173,14 +175,28 @@ public final class ExcaliburChant {
     @Mod.EventBusSubscriber(modid = StarcrownDoll.ID, value = Dist.CLIENT)
     public static final class Client {
         private static final Map<UUID, Sync> VIEW = new HashMap<>();
+        private static final Map<UUID, Long> CONTACT = new HashMap<>();
         private static final Map<UUID, FollowThrough> FINISHING = new HashMap<>();
         static final int RECOVERY_TICKS = 18;
         record SwordStroke(InteractionHand hand, float tick) {}
-        private record FollowThrough(Player bearer, ItemStack sword, InteractionHand hand, long hit) {
+
+        // The server replaces the ritual tag with the visible-blade timer after firing.
+        // A regular slot sync therefore replaces the ItemStack object even on a local world.
+        private record FollowThrough(Player bearer, InteractionHand hand, int slot, long hit, float offset) {
             boolean showing(Player player) {
-                return player == bearer && player.isAlive() && !player.isRemoved()
-                        && player.getItemInHand(hand) == sword && !ExcaliburItem.isConcealed(sword)
-                        && player.level().getGameTime() - hit < RECOVERY_TICKS;
+                if (player != bearer || !player.isAlive() || player.isRemoved() || player.isSpectator()
+                        || ExcaliburVisuals.beamClock() - hit >= RECOVERY_TICKS
+                        || (hand == InteractionHand.MAIN_HAND && player.getInventory().selected != slot)) return false;
+                var held = player.getItemInHand(hand);
+                return held.getItem() instanceof ExcaliburItem && !ExcaliburItem.isConcealed(held)
+                        && !player.swinging && (!player.isUsingItem() || ExcaliburItem.invoking(player.getUseItem()));
+            }
+
+            float tick(float partial) {
+                float age = ExcaliburVisuals.beamClock() - hit + partial;
+                // Keep the last displayed blade phase through the packet boundary. Ease out
+                // small client/server offsets before the sword settles back at the hip.
+                return DURATION + age + offset * (1F - ExcaliburSwordStroke.ease(age, 0F, 9F));
             }
         }
         private static InteractionHand waitForKeyUp;
@@ -206,15 +222,18 @@ public final class ExcaliburChant {
             if (current != null && current.start > sync.start) return;
             if (sync.active) {
                 if (sync.equals(current) || level.getGameTime() - sync.start > DURATION) return;
+                CONTACT.remove(sync.owner);
                 FINISHING.remove(sync.owner);
                 VIEW.put(sync.owner, sync);
             } else {
                 if (current == null || current.start != sync.start) return;
                 VIEW.remove(sync.owner);
+                Long contact = CONTACT.remove(sync.owner);
                 var bearer = level.getPlayerByUUID(sync.owner);
                 if (sync.completed && bearer != null && bearer.getItemInHand(sync.hand).getItem() instanceof ExcaliburItem) {
-                    FINISHING.put(sync.owner, new FollowThrough(bearer, bearer.getItemInHand(sync.hand), sync.hand,
-                            Math.min(level.getGameTime(), sync.start + DURATION)));
+                    long now = ExcaliburVisuals.beamClock();
+                    float offset = contact == null ? 0F : Math.max(-4L, Math.min(4L, now - contact));
+                    FINISHING.put(sync.owner, new FollowThrough(bearer, sync.hand, bearer.getInventory().selected, now, offset));
                 }
                 if (mc.player != null && sync.owner.equals(mc.player.getUUID())
                         && mc.options.keyUse.isDown() && mc.player.getItemInHand(sync.hand).getItem() instanceof ExcaliburItem) {
@@ -240,13 +259,23 @@ public final class ExcaliburChant {
             if (sync != null && sync.dimension.equals(player.level().dimension().location()) && player.isAlive()) {
                 var held = player.getItemInHand(sync.hand);
                 if (!(held.getItem() instanceof ExcaliburItem) || ExcaliburItem.isConcealed(held)) return null;
-                float age = player.level().getGameTime() - sync.start + partial;
-                // Hold the contact pose if the completion packet is a frame late.
-                return age >= LAST_LINE_TICK ? new SwordStroke(sync.hand, Math.min(DURATION, age)) : null;
+                long elapsed = player.level().getGameTime() - sync.start;
+                // A world-time correction must not replay or skip part of the cut. Anchor
+                // only the last swing to the pause-aware clock that also drives the beam.
+                Long contact = CONTACT.get(sync.owner);
+                if (contact == null && elapsed >= ExcaliburSwordStroke.COIL_START) {
+                    contact = ExcaliburVisuals.beamClock() + DURATION - elapsed;
+                    CONTACT.put(sync.owner, contact);
+                }
+                if (contact != null) {
+                    float age = DURATION + (ExcaliburVisuals.beamClock() - contact) + partial;
+                    return new SwordStroke(sync.hand, Math.min(DURATION + 4F, age));
+                }
+                return elapsed >= LAST_LINE_TICK ? new SwordStroke(sync.hand, elapsed + partial) : null;
             }
             var tail = FINISHING.get(player.getUUID());
             return tail != null && tail.showing(player)
-                    ? new SwordStroke(tail.hand, DURATION + player.level().getGameTime() - tail.hit + partial) : null;
+                    ? new SwordStroke(tail.hand, tail.tick(partial)) : null;
         }
 
         // A release and a new press can both occur between client ticks.
@@ -298,6 +327,7 @@ public final class ExcaliburChant {
         public static void unload(LevelEvent.Unload event) {
             if (event.getLevel().isClientSide()) {
                 VIEW.clear();
+                CONTACT.clear();
                 FINISHING.clear();
                 waitForKeyUp = null;
             }

@@ -19,7 +19,7 @@ public final class VfxClientConfig {
         .defineInRange("huangwuVolumeResolution",0.5,0.25,1.0);
     public static final ForgeConfigSpec.BooleanValue EXCALIBUR_RELEASE_CAMERA=BUILDER
         .comment("Use the vanilla rear third-person perspective during your Excalibur chant and release.")
-        .define("excaliburReleaseCamera",true);
+        .define("excaliburReleaseCamera",false);
     public static final ForgeConfigSpec.DoubleValue EXCALIBUR_IMPACT_SHAKE=BUILDER
         .comment("Camera shake from nearby Excalibur block impacts. Set to 0 to disable.")
         .defineInRange("excaliburImpactShake",1.0,0.0,1.0);

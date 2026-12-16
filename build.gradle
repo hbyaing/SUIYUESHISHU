@@ -1,5 +1,5 @@
 plugins { id 'java'; id 'net.minecraftforge.gradle' version '[6.0,6.2)' }
-version='1.20.81'
+version='1.20.100'
 group='dev.starcrown'
 base { archivesName='YiShenDaiGuan-1.20.1' }
 java.toolchain.languageVersion=JavaLanguageVersion.of(17)
@@ -17,11 +17,27 @@ def gecko = file('libs/geckolib-forge-1.20.1-4.4.9.jar').isFile()
         ? 'local:geckolib-forge-1.20.1:4.4.9' : 'maven.modrinth:geckolib:RBA7lJaW'
 def curios = file('libs/curios-forge-5.11.0+1.20.1.jar').isFile()
         ? 'local:curios-forge:5.11.0+1.20.1' : 'maven.modrinth:curios:QBtodtmR'
+// Photon bundles LDLib at runtime. Gradle's development classpath needs its
+// matching API explicitly because the runtime jar-in-jar loader is not active here.
+def photon = file('libs/photon-forge-1.20.1-1.1.17.jar').isFile()
+        ? 'local:photon-forge-1.20.1:1.1.17' : 'maven.modrinth:photon-editor:a7chTVuf'
+def ldlib = file('libs/ldlib-forge-1.20.1-1.0.42.jar').isFile()
+        ? 'local:ldlib-forge-1.20.1:1.0.42' : 'maven.modrinth:ldlib:ONxYJpRz'
+// Keep the editor and its GUI off dedicated server and GameTest classpaths.
+configurations {
+    photonClient
+    compileOnly.extendsFrom photonClient
+}
 dependencies {
+    photonClient fg.deobf(photon)
+    photonClient fg.deobf(ldlib)
     implementation fg.deobf(gecko)
     implementation fg.deobf(curios)
     // The official GeckoLib distribution includes this exact jar at runtime.
     compileOnly files('libs/mclib-20.jar')
+}
+tasks.matching { it.name == 'runClient' }.configureEach {
+    classpath configurations.photonClient
 }
 tasks.withType(JavaCompile).configureEach { options.encoding='UTF-8' }
 jar.finalizedBy('reobfJar')
@@ -40,3 +56,6 @@ minecraft.runs.server {
  property 'mixin.env.remapRefMap', 'true'
  property 'mixin.env.refMapRemappingFile', project.file('build/createSrgToMcp/output.srg').absolutePath
 }
+
+// Optional client authoring add-on. No GUI classes enter the gameplay JAR.
+if (project.hasProperty('studio')) { apply from: 'tools/pose-studio/studio.gradle' }

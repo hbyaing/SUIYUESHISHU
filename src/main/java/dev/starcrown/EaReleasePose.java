@@ -62,18 +62,25 @@ public final class EaReleasePose {
         pose.mulPose(Axis.XP.rotationDegrees(-90*(aim.age()<0?1:w)));
     }
 
-    private static Vector3f grip(int sign,float w,float equip){
-        return new Vector3f(sign*Mth.lerp(w,.56f,.435f),Mth.lerp(w,-.52f-.6f*equip,-.324f),Mth.lerp(w,-.72f,-.69f));
-    }
-
-    static boolean firstPerson(PoseStack pose,LocalPlayer player,HumanoidArm arm,ItemStack stack,float partial,float equip){
+    /** Shared camera transform. The item renderer and sleeve sample it separately
+     * at the same partial tick, including the vanilla equip and swing progress. */
+    static boolean firstPerson(PoseStack pose,LocalPlayer player,HumanoidArm arm,ItemStack stack,
+                               float partial,float equip,float swing){
+        if (!stack.is(StarcrownDoll.EA.get())) return false;
         boolean left=arm==HumanoidArm.LEFT;
         var aim=forArm(player,left,partial);
-        if(aim==null || !stack.is(StarcrownDoll.EA.get()))return false;
-        float w=reach(aim);
+        float w=aim==null?0:reach(aim);
         int sign=left?-1:1;
-        var grip=grip(sign,w,equip);
-        pose.translate(grip.x,grip.y,grip.z);
+        float arc=Mth.sin(Mth.sqrt(swing)*Mth.PI)*(1-w);
+        float bob=.008F*Mth.sin((player.tickCount+partial)*.105F);
+        pose.translate(sign*Mth.lerp(w,.452F-.23F*arc,.435F),
+                Mth.lerp(w,-.304F-.6F*equip+bob+.078F*Mth.sin(2*Mth.PI*swing),-.324F),
+                Mth.lerp(w,-.806F-.104F*arc,-.69F));
+        if (arc!=0) {
+            pose.mulPose(Axis.ZP.rotation(sign*.49F*arc));
+            pose.mulPose(Axis.XP.rotation(-1.18F*arc));
+        }
+        if (w<=0) return true;
         // Undo the actual baked display rotation, including left-hand mirroring, then aim
         // local blade +Y into the world. Leave the ordinary display scale unchanged.
         var base=new PoseStack();
@@ -89,15 +96,24 @@ public final class EaReleasePose {
 
     static void hand(RenderHandEvent e,LocalPlayer p){
         if(!e.getItemStack().is(StarcrownDoll.EA.get()) || p.isInvisible())return;
-        var aim=EaClient.aim(p,e.getPartialTick());
-        if(aim==null || e.getHand()!=aim.hand())return;
-        float w=reach(aim);
-        if(w<.01f || !(Minecraft.getInstance().getEntityRenderDispatcher().getRenderer(p) instanceof PlayerRenderer renderer))return;
-        var arm=arm(p,aim);
-        int sign=arm==HumanoidArm.RIGHT?1:-1;
-        var wrist=grip(sign,w,e.getEquipProgress()).add(-sign*.019f,-.011f-.30f*(1-w),-.09f);
-        var forward=new Vector3f(-sign*.47f,.32f,-.82f).normalize();
+        var mc=Minecraft.getInstance();
+        if (mc.getCameraEntity()!=p || !mc.options.getCameraType().isFirstPerson()
+                || !p.getItemInHand(e.getHand()).is(StarcrownDoll.EA.get())
+                || !(mc.getEntityRenderDispatcher().getRenderer(p) instanceof PlayerRenderer renderer))return;
+        var arm=e.getHand()==InteractionHand.MAIN_HAND?p.getMainArm():p.getMainArm().getOpposite();
+        boolean left=arm==HumanoidArm.LEFT;
+        int sign=left?-1:1;
+        var socket=new PoseStack();
+        var stack=e.getItemStack();
+        firstPerson(socket,p,arm,stack,e.getPartialTick(),e.getEquipProgress(),e.getSwingProgress());
+        var context=left?ItemDisplayContext.FIRST_PERSON_LEFT_HAND:ItemDisplayContext.FIRST_PERSON_RIGHT_HAND;
+        mc.getItemRenderer().getModel(stack,p.level(),p,p.getId()).applyTransform(context,socket,left);
+        // Local +X is reversed by the mesh renderer. The winding ends below the guard.
+        var wrist=socket.last().pose().transformPosition(-.009F,-.016F,0,new Vector3f());
+        var forward=new Vector3f(-sign*.50F-wrist.x*.25F,.42F,-.76F).normalize();
+        float scale="slim".equals(p.getModelName())?.546F:.504F;
+        wrist.fma(scale*.125F,forward);
         ExcaliburChantHands.drawArm(e.getPoseStack(),e.getMultiBufferSource(),e.getPackedLight(),p,renderer,
-                arm,wrist,forward,sign*.39f,.65f);
+                arm,wrist,forward,sign*.29F,scale);
     }
 }

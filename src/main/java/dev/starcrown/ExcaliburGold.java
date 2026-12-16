@@ -35,12 +35,12 @@ public abstract class ExcaliburGold extends RenderType {
     private static float spriteU, spriteV, spriteWidth, spriteHeight;
 
     private static final RenderType ITEM = material(0);
-    private static final RenderType[] CHARGE = new RenderType[65];
+    private static final RenderType[] CHARGE = new RenderType[194];
 
     private static RenderType material(int step) {
         return create("excalibur_gold_" + step, DefaultVertexFormat.NEW_ENTITY,
                 VertexFormat.Mode.QUADS, 4096, true, false, CompositeState.builder()
-                        .setShaderState(new ShaderStateShard(() -> finish(step / 64F)))
+                        .setShaderState(new ShaderStateShard(() -> finish(step)))
                         .setTextureState(BLOCK_SHEET_MIPPED).setLightmapState(LIGHTMAP).setOverlayState(OVERLAY)
                         .createCompositeState(true));
     }
@@ -53,31 +53,40 @@ public abstract class ExcaliburGold extends RenderType {
     /** Each buffered item retains its bearer's intensity until the batch is actually drawn. */
     public static MultiBufferSource heldMaterial(MultiBufferSource buffers, LivingEntity bearer, ItemStack stack,
                                                 ItemDisplayContext display, boolean leftHand, com.mojang.blaze3d.vertex.PoseStack pose) {
-        if (!(stack.getItem() instanceof ExcaliburItem) || !(bearer instanceof Player player)
-                || ExcaliburItem.isConcealed(stack)) return buffers;
+        if (!(stack.getItem() instanceof ExcaliburItem) || !(bearer instanceof Player player)) return buffers;
         if (!display.firstPerson() && display != ItemDisplayContext.THIRD_PERSON_LEFT_HAND
                 && display != ItemDisplayContext.THIRD_PERSON_RIGHT_HAND) return buffers;
         var arm = leftHand ? HumanoidArm.LEFT : HumanoidArm.RIGHT;
         var hand = arm == player.getMainArm() ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
-        if (ExcaliburChargePose.chantHand(player) != hand) return buffers;
-        float age = ExcaliburChargePose.chargeAge(player, Minecraft.getInstance().getFrameTime());
-        float chant = age - ExcaliburChant.PREPARE_TICKS;
-        float power = .63F * ExcaliburChargePose.ease(age / 12F)
-                + .20F * ExcaliburChargePose.ease(chant / ExcaliburChant.LAST_LINE_TICK)
-                + .17F * ExcaliburChargePose.ease((chant - ExcaliburChant.LAST_LINE_TICK) / 45F);
-        int step = Math.round(power * 64F);
-        var plane=ExcaliburUnseal.plane(pose,player,stack,display,leftHand,age);
+        float glow=ExcaliburGleam.phase(player,hand,Minecraft.getInstance().getFrameTime());
+        float closing = ExcaliburUnseal.closing(player,stack);
+        if (closing>=0 && ExcaliburUnseal.front(closing)<=0) return buffers;
+        if (glow<=0 && closing < 0 && (ExcaliburItem.isConcealed(stack) || ExcaliburChargePose.chantHand(player) != hand)) return buffers;
+        float age = closing >= 0 ? closing : ExcaliburChargePose.chargeAge(player, Minecraft.getInstance().getFrameTime());
+        // Resealing needs only the original material and the moving clip plane.
+        // No new intensity-specific render types are created on this path.
+        int step=glow>0 ? 65+Math.round(glow*64F) : closing>=0 ? 0 : chargeStep(age);
+        var plane = closing >= 0 || ExcaliburItem.unsealing(stack)
+                ? ExcaliburUnseal.plane(pose, player, stack, display, leftHand, age) : null;
         if (step==0 && plane==null) return buffers;
         boolean pack=ShaderPackCompat.active();
         RenderType metal=pack?Sheets.solidBlockSheet():ITEM;
-        if(!pack && CHARGE[step]==null)CHARGE[step]=material(step);
+        if(!pack && step>0 && CHARGE[step]==null)CHARGE[step]=material(step);
         return type->{
             if(type!=metal)return buffers.getBuffer(type);
-            VertexConsumer result=buffers.getBuffer(pack?type:CHARGE[step]);
-            if(pack && !ShaderPackCompat.shadowPass())result=new LitBlade(result,step);
+            VertexConsumer result=buffers.getBuffer(pack || step==0 ? type : CHARGE[step]);
+            if(pack && step>0 && !ShaderPackCompat.shadowPass())result=new LitBlade(result,step);
             if(plane!=null)result=new ExcaliburUnseal(result,plane);
             return result;
         };
+    }
+
+    private static int chargeStep(float age) {
+        float chant=age-ExcaliburChant.PREPARE_TICKS;
+        float power=.63F*ExcaliburChargePose.ease(age/12F)
+                +.20F*ExcaliburChargePose.ease(chant/ExcaliburChant.LAST_LINE_TICK)
+                +.17F*ExcaliburChargePose.ease((chant-ExcaliburChant.LAST_LINE_TICK)/45F);
+        return Math.round(power*64F);
     }
 
     /** Send the original OBJ normals, UVs and overlay through the native material. Only blade
@@ -86,11 +95,13 @@ public abstract class ExcaliburGold extends RenderType {
         final VertexConsumer out;
         final int level;
         final float power;
+        final boolean charged;
         boolean blade, hasColor;
         int red, green, blue, alpha;
         LitBlade(VertexConsumer out, int step) {
             this.out = out;
-            this.power = step / 64f;
+            this.charged=step>64;
+            this.power=charged?1:step/64f;
             this.level = Math.round(240 * power);
         }
         @Override public VertexConsumer vertex(double x, double y, double z) {
@@ -117,8 +128,8 @@ public abstract class ExcaliburGold extends RenderType {
                 if (blade) {
                     // Lightmap alone would leave no charging cue in bright sunlight.
                     out.color(Math.round(red + (255-red)*.32f*power),
-                            Math.round(green*(1-power*(.11f-.05f*edge))),
-                            Math.round(blue*(1-power*(.31f-.15f*edge))), alpha);
+                            Math.round(green*(1-power*(charged?.18f-.14f*edge:.11f-.05f*edge))),
+                            Math.round(blue*(1-power*(charged?.89f-.35f*edge:.31f-.15f*edge))), alpha);
                 } else out.color(red,green,blue,alpha);
             }
             out.uv(u,v); return this;
@@ -165,11 +176,13 @@ public abstract class ExcaliburGold extends RenderType {
         bottom = sprite.getV(167.0 * 16 / 1024);
     }
 
-    private static ShaderInstance finish(float charge) {
+    private static ShaderInstance finish(int step) {
         if (shader == null) return GameRenderer.getRendertypeEntityCutoutShader();
         shader.safeGetUniform("GuardUV").set(left, top, right, bottom);
         shader.safeGetUniform("SwordUV").set(spriteU, spriteV, spriteWidth, spriteHeight);
-        shader.safeGetUniform("BladeCharge").set(charge);
+        shader.safeGetUniform("BladeCharge").set(step>64?0F:step/64f);
+        shader.safeGetUniform("Surge").set(step>64?(step-65)/64f:0F);
+        shader.safeGetUniform("Shimmer").set((ExcaliburVisuals.beamClock()%4800+Minecraft.getInstance().getFrameTime())/20F);
         return shader;
     }
 }

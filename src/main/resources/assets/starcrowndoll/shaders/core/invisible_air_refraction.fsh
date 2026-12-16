@@ -10,6 +10,7 @@ uniform float TipRadius;
 uniform float Time;
 uniform float PixelScale;
 uniform float Pressure;
+uniform float AirGain;
 out vec4 fragColor;
 
 void main() {
@@ -52,5 +53,5 @@ void main() {
     vec3 air=mix(base,mix(body,glint,vec3(.0,.16,.38)),w*.96);
     air=mix(air,vec3(.66,.89,.99),rim);
     air+=vec3(.69,.91,1.0)*(.135+.08*Pressure)*streak;
-    fragColor=vec4(air,1.0);
+    fragColor=vec4(mix(base,air,AirGain),1.0);
 }

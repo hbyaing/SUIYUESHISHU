@@ -38,7 +38,7 @@ public final class ExcaliburCombat {
     private static final String AVALON = "starcrowndoll_avalon_counter";
     private static final String BONUS_TICK = "starcrowndoll_mana_hit_tick";
     private static final String BONUS_TARGET = "starcrowndoll_mana_hit_target";
-    static final int WIND_CD = 60, BURST_CD = 80, LIGHT_CD = 300, FOLLOW_TICKS = 60;
+    static final int WIND_CD = 60, BURST_CD = 80, LIGHT_CD = ExcaliburSurge.LIFE + ExcaliburEffects.IMPACT_DELAY_TICKS, FOLLOW_TICKS = 60;
     private ExcaliburCombat() {}
 
     static long now(ServerPlayer player) { return player.serverLevel().getServer().overworld().getGameTime(); }
@@ -65,6 +65,7 @@ public final class ExcaliburCombat {
     }
 
     static void sanctuaryStart(ServerPlayer player) {
+        ExcaliburSurge.cancel(player);
         player.getPersistentData().remove(AVALON);
         player.getPersistentData().remove(FOLLOW);
         sync(player);
@@ -74,11 +75,17 @@ public final class ExcaliburCombat {
         var data = player.getPersistentData();
         data.remove(WIND);
         data.putBoolean(AVALON,true);
+        int hands = 0;
         for (int i=0;i<player.getInventory().getContainerSize();i++) {
             var sword = player.getInventory().getItem(i);
-            if (sword.getItem() instanceof ExcaliburItem) ExcaliburItem.conceal(sword);
+            if (!(sword.getItem() instanceof ExcaliburItem)) continue;
+            if (!ExcaliburItem.isConcealed(sword)) {
+                if (player.getMainHandItem() == sword) hands |= 1;
+                if (player.getOffhandItem() == sword) hands |= 2;
+            }
+            ExcaliburItem.conceal(sword);
         }
-        if (player.isHolding(StarcrownDoll.EXCALIBUR.get())) ExcaliburEffects.toggle(player,true);
+        if (player.isHolding(StarcrownDoll.EXCALIBUR.get())) ExcaliburEffects.reseal(player, hands, true);
         notice(player,"counter");
         sync(player);
     }
@@ -90,8 +97,8 @@ public final class ExcaliburCombat {
     }
     static boolean perfect(ServerPlayer p) {
         if (!guarding(p) || p.getTicksUsingItem() >= 5) return false;
-        if (ExcaliburItem.instant(p.getUseItem()) && !counterReady(p))return true;
-        ExcaliburItem.markFull(p.getUseItem());
+        if (!ExcaliburItem.primeParry(p.getUseItem()))return true;
+        ExcaliburPower.gain(p,20);
         ExcaliburEffects.parry(p);
         notice(p,"perfect");
         return true;
@@ -125,7 +132,21 @@ public final class ExcaliburCombat {
                 e.setAmount(e.getAmount()+6);
             }
         }
-        if (e.getEntity() instanceof ServerPlayer p && frontal(p,e.getSource())) e.setAmount(e.getAmount()*.4f);
+        if (e.getEntity() instanceof ServerPlayer p && e.getAmount()>0 && frontal(p,e.getSource())) {
+            e.setAmount(e.getAmount()*.4f);
+            ExcaliburPower.gain(p,5);
+        }
+    }
+
+    static void beginBlink(ServerPlayer p) {
+        var data=p.getPersistentData();
+        data.remove(FOLLOW);
+        data.remove(SLASH);
+        data.remove(WIND);
+        cooldown(p,Skill.BURST);
+    }
+    static void beginWave(ServerPlayer p) {
+        p.getPersistentData().putLong(SLASH,now(p)+12);
     }
 
     /** Sweep the entire standing box. A thin pane or low ceiling must stop an air dash too. */
@@ -145,7 +166,7 @@ public final class ExcaliburCombat {
                     BlockPos.containing(moved.maxX,moved.maxY,moved.maxZ)) || !level.noCollision(p,box.move(offset).minmax(moved))) break;
             offset=next;
         }
-        if(offset.lengthSqr()<.25) return false;
+        if(offset.lengthSqr()<.25 || !ExcaliburPower.spend(p,ExcaliburPower.DASH_COST)) return false;
         Vec3 to=from.add(offset);
         p.connection.teleport(to.x,to.y,to.z,p.getYRot(),p.getXRot());
         p.setDeltaMovement(Vec3.ZERO);
@@ -178,7 +199,10 @@ public final class ExcaliburCombat {
         ItemStack stack=p.getMainHandItem();
         if (!(stack.getItem() instanceof ExcaliburItem) || p.isSpectator() || !p.isAlive()
                 || p.isUsingItem() || AvalonItem.isSheltered(p) || ExcaliburChant.activeHand(p)!=null || left(p,SLASH)>0) return;
+        boolean surge=ExcaliburSurge.active(p) && ExcaliburSurge.holds(p,stack);
         boolean golden=!ExcaliburItem.isConcealed(stack), strong=empowered(p);
+        boolean wave=strong || surge;
+        ExcaliburPower.combat(p);
         var data=p.getPersistentData();
         data.putLong(SLASH,now(p)+12);
         if(strong) {
@@ -190,30 +214,32 @@ public final class ExcaliburCombat {
             sync(p);
         }
         Vec3 start=p.getEyePosition(), dir=p.getLookAngle();
-        double reach=(golden?8:4.5)+(strong?2:0);
+        double reach=(golden?8:4.5)+(wave?2:0);
         Vec3 end=ExcaliburItem.trace(p,start,start.add(dir.scale(reach))).getLocation();
-        double width=(golden?1.45:1.04)+(strong?.4:0);
+        double width=(golden?1.45:1.04)+(wave?.4:0);
+        boolean connected=false;
         for(var victim:p.level().getEntitiesOfClass(LivingEntity.class,new AABB(start,end).inflate(width))){
             if(victim==direct || !ExcaliburItem.canStrike(p,victim)
                     || !ExcaliburItem.withinBeam(p,victim.getBoundingBox(),start,dir,start.distanceTo(end),width))continue;
-            victim.hurt(p.damageSources().playerAttack(p),(golden?8f:4f)+(strong?6f:0f));
+            connected |= victim.hurt(p.damageSources().playerAttack(p),(golden?8f:4f)+(wave?6f:0f));
         }
-        ExcaliburEffects.slash(p,start,end,golden,strong,direct==null);
+        ExcaliburPower.melee(p,direct,strong,golden,connected);
+        ExcaliburEffects.slash(p,start,end,golden,wave);
     }
 
-    record Timers(int wind, int burst, int light, int follow, boolean counter) {
+    record Timers(int wind, int burst, int light, int follow, boolean counter, int mana) {
         static void write(Timers t, FriendlyByteBuf b) {
-            b.writeVarInt(t.wind).writeVarInt(t.burst).writeVarInt(t.light).writeVarInt(t.follow).writeBoolean(t.counter);
+            b.writeVarInt(t.wind).writeVarInt(t.burst).writeVarInt(t.light).writeVarInt(t.follow).writeBoolean(t.counter).writeByte(t.mana);
         }
         static Timers read(FriendlyByteBuf b) {
-            return new Timers(b.readVarInt(),b.readVarInt(),b.readVarInt(),b.readVarInt(),b.readBoolean());
+            return new Timers(b.readVarInt(),b.readVarInt(),b.readVarInt(),b.readVarInt(),b.readBoolean(),b.readUnsignedByte());
         }
     }
 
-    private static void sync(ServerPlayer p) {
+    static void sync(ServerPlayer p) {
         if (p.connection==null) return;
         SevenNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(()->p),
-                new Timers(left(p,WIND),left(p,BURST),left(p,LIGHT),left(p,FOLLOW),counterReady(p)));
+                new Timers(left(p,WIND),left(p,BURST),left(p,LIGHT),left(p,FOLLOW),counterReady(p),ExcaliburPower.mana(p)));
     }
     @SubscribeEvent public static void login(PlayerEvent.PlayerLoggedInEvent event) {
         if(event.getEntity() instanceof ServerPlayer p)sync(p);

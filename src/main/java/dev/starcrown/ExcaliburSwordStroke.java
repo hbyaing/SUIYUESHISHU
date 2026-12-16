@@ -6,25 +6,38 @@ import org.joml.Vector3f;
 
 /** Model-space choreography. Distances are vanilla skin pixels, with negative Y up and negative Z forward. */
 final class ExcaliburSwordStroke {
-    private static final float VOICE_END = 115.4F, EX_ONSET = 155.4F, CALIBUR_ONSET = 198F;
+    private static final float VOICE_END = 115.4F, EX_ONSET = 155.4F;
+    static final int COIL_START = 198;
     private static final float CUT_START = 218F, HIT = ExcaliburChant.DURATION, FOLLOW = HIT + 4F;
 
     record Pose(Vector3f shoulders, Vector3f upper, Quaternionf leadArm, Quaternionf supportArm, Quaternionf blade) {}
 
-    static float weight(float tick) {
-        return ease(tick, ExcaliburChant.LAST_LINE_TICK, VOICE_END)
-                * (1F - ease(tick, FOLLOW, HIT + ExcaliburChant.Client.RECOVERY_TICKS));
+    // Lower the completed stroke directly to rest. Fading the overhead pose during
+    // recovery would turn the blade back up before it could reach the player's side.
+    static float recovery(float tick) {
+        return ease(tick, FOLLOW, HIT + ExcaliburChant.Client.RECOVERY_TICKS);
     }
 
-    static Pose solve(float tick, float weight, float headPitch, float headYaw, Vector3f lead, Vector3f support,
-                      Vector3f upper, Vector3f lower) {
-        float wind = ease(tick, EX_ONSET, CALIBUR_ONSET);
-        float coil = ease(tick, CALIBUR_ONSET, CUT_START);
+    static float lift(float tick) { return ease(tick, VOICE_END, 146F); }
+    static float edge(float tick) { return ease(tick, 124F, EX_ONSET+6F); }
+    static float coil(float tick) { return ease(tick, COIL_START, CUT_START); }
+    static float cut(float tick) { return ease(tick, CUT_START, HIT); }
+
+    // Hermite tangent at contact, followed by a decelerating four-tick extension.
+    // The wrists and the blade keep their own speeds continuous at contact.
+    static float momentum(float tick) {
         float t = clamp((tick - CUT_START) / (HIT - CUT_START));
-        float slash = t * t * (2F - t);
-        float tailRemaining = clamp((FOLLOW - tick) / (FOLLOW - HIT));
-        float tail = 1F - tailRemaining * tailRemaining;
-        float shotPitch = Math.max(-1.30F, Math.min(1.30F, headPitch));
+        float remaining = clamp((FOLLOW - tick) / (FOLLOW - HIT));
+        return t * t * (t - 1F) * (2F * (HIT - CUT_START) / (FOLLOW - HIT)) + 1F - remaining * remaining;
+    }
+
+    static Pose solve(float tick, float headYaw, Vector3f lead, Vector3f support,
+                      Vector3f upper, Vector3f lower) {
+        float weight = lift(tick);
+        float wind = ease(tick, EX_ONSET, COIL_START);
+        float coil = coil(tick), slash = cut(tick), tail = momentum(tick);
+        // Contact is a low forward stroke even if the player looks into the sky.
+        float shotPitch = .085F;
         float shotYaw = headYaw * slash;
         float bladeAngle = -.035F - .46F * wind - .60F * coil + (2.666F + shotPitch) * slash + .28F * tail;
         float reachAngle = .88F + .08F * wind + .08F * coil - (1.02F + .53F * shotPitch) * slash - .17F * tail;
